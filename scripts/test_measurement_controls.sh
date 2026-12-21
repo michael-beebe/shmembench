@@ -45,9 +45,11 @@ for option in warmup warmups ntimes; do
     values+=(0)
   fi
   for value in "${values[@]}"; do
-    if "$@" "$benchmark" --bench shmem_barrier_all \
-      "--$option" "$value" > "$output" 2>&1; then
-      echo "Unexpected success for --$option '$value'" >&2
+    status=0
+    "$@" "$benchmark" --bench shmem_barrier_all \
+      "--$option" "$value" > "$output" 2>&1 || status=$?
+    if [ "$status" -ne 1 ]; then
+      echo "Expected exit 1 for --$option '$value', got $status" >&2
       cat "$output" >&2
       exit 1
     fi
