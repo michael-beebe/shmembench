@@ -5,6 +5,7 @@
 
 #include "shmembench.h"
 #include "parse_opts.h"
+#include <limits.h>
 
 /* Function pointer type for benchmarks without stride */
 typedef void (*benchmark_func_t)(options *opts);
@@ -286,6 +287,13 @@ bool check_if_atleast_2_pes(void) {
  */
 bool setup_bench(int min_msg_size, int max_msg_size, int *num_sizes,
                  int **msg_sizes, double **times, double **results) {
+  if (min_msg_size <= 0 || max_msg_size < min_msg_size ||
+      max_msg_size > INT_MAX / 2) {
+    if (!shmem_my_pe())
+      fprintf(stderr, "Invalid message size range\n");
+    shmem_barrier_all();
+    shmem_global_exit(EXIT_FAILURE);
+  }
   /* Determine the number of message sizes */
   *num_sizes = 0;
   for (int size = min_msg_size; size <= max_msg_size; size *= 2) {

@@ -41,7 +41,6 @@ void bench_shmem_reduce_bw(options *opts) {
     // One zero per element keeps products and sums bounded for large PE counts.
     for (int k = 0; k < count; ++k) {
       source[k] = rank != k % npes;
-      dest[k] = (element)-1;
     }
 #ifdef USE_14
     // A PE may enter the next reduction before all peers have left this one.
@@ -56,13 +55,14 @@ void bench_shmem_reduce_bw(options *opts) {
       sync[k] = SHMEM_SYNC_VALUE;
 #endif
 
-      // Select the operation outside the timed loop.
 #define RUN(op, expected)                                                      \
   if (!strcmp(opts->bench, "shmem_" #op "_reduce")) {                          \
     shmem_barrier_all();                                                       \
     for (int j = 0; j < opts->warmups; ++j) {                                  \
       REDUCE(op);                                                              \
     }                                                                          \
+    for (int k = 0; k < count; ++k)                                            \
+      dest[k] = (element)-1;                                                   \
     shmem_barrier_all();                                                       \
     double start = mysecond();                                                 \
     for (int j = 0; j < opts->ntimes; ++j) {                                   \
