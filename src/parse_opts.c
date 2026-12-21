@@ -3,6 +3,7 @@
  */
 
 #include "parse_opts.h"
+#include <limits.h>
 
 /**
   @brief Parses runtime options
@@ -87,7 +88,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
         if (opts->ntimes <= 0) {
           opts->ntimes = 10; /* Default to 10 if not provided */
         }
-      } else if (strcmp(option_name, "warmups") == 0) {
+      } else if (strcmp(option_name, "warmup") == 0) {
         opts->warmups = atoi(optarg);
         if (opts->warmups < 0){
           opts->warmups = DEFAULT_WARMUP_ITERATIONS;
@@ -111,7 +112,9 @@ bool parse_opts(int argc, char *argv[], options *opts) {
   }
 
   /* return false if benchmark not specified */
-  if (opts->bench == NULL){
+  if (opts->help) return true;
+  if (!opts->bench || !*opts->bench || opts->max_msg_size < opts->min_msg_size ||
+      opts->max_msg_size > INT_MAX / 2) {
     return false;
   }
 
@@ -124,6 +127,9 @@ bool parse_opts(int argc, char *argv[], options *opts) {
     /* Barrier: default to latency */
     else if (strcmp(opts->bench, "shmem_barrier_all") == 0) {
       opts->benchtype = strdup("latency");
+    }
+    else if (strstr(opts->bench, "_reduce") != NULL) {
+      opts->benchtype = strdup("bw");
     }
     /* Collectives and pt2pt RMA: default to bw */
     else if (strcmp(opts->bench, "shmem_put") == 0 ||
@@ -149,7 +155,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
       opts->benchtype = strdup("bw");
     }
   }
-  return true;
+  return opts->benchtype != NULL;
 }
 
 /**
@@ -188,6 +194,7 @@ void display_help() {
   printf("                            shmem_collectmem\n");
   printf("                            shmem_fcollect\n");
   printf("                            shmem_fcollectmem\n");
+  printf("                            shmem_{and,or,xor,max,min,sum,prod}_reduce\n");
   printf("                            shmem_barrier_all\n");
   printf("\n");
   printf("                            shmem_atomic_add\n");

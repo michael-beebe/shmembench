@@ -50,6 +50,7 @@ Required Options:
                             shmem_collectmem
                             shmem_fcollect
                             shmem_fcollectmem
+                            shmem_{and,or,xor,max,min,sum,prod}_reduce
                             shmem_barrier_all
 
                             shmem_atomic_add

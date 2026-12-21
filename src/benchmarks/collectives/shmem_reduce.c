@@ -1,167 +1,104 @@
 /**
   @file shmem_reduce.c
-  @brief Implementation of the shmem_reduce benchmarks.
-  @author Michael Beebe (Texas Tech University)
+  @brief Bandwidth benchmarks for OpenSHMEM reductions.
  */
 
 #include "shmem_reduce.h"
+#include "shmembench.h"
 
-/**
-  @brief macro for bandwidth benchmarks for shmem_reduce 
-  @param opts Benchmark options given by the user 
- */
-#if defined(USE_15) 
-#define BENCH_SHMEM_REDUCE_DEFINITION(_op)                                                 \
-void bench_shmem_##_op##_reduce_bw(options * opts) {                                       \
-  /* Ensure there are at least 2 PEs available to run the benchmark */                     \
-  if (!check_if_atleast_2_pes()) {                                                         \
-    return;                                                                                \
-  }                                                                                        \
-  /* Variables for message sizes, times, and bandwidths */                                 \
-  int *msg_sizes;                                                                          \
-  double *times, *bandwidths;                                                              \
-  int num_sizes = 0;                                                                       \
-  /* Setup benchmark */                                                                    \
-  setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,      \
-              &bandwidths);                                                                \
-  /* Run the benchmark */                                                                  \
-  for (int i = 0, size = opts->min_msg_size; size <= opts->max_msg_size; size *= 2, i++) { \
-    /* Validate the message size for the long datatype */                                  \
-    int valid_size = validate_typed_size(size, sizeof(long), "long");                      \
-    msg_sizes[i] = valid_size;                                                             \
-    /* Calculate the number of elements based on the validated size */                     \
-    int elem_count = calculate_elem_count(valid_size, sizeof(long));                       \
-    /* Allocate memory for source and destination arrays */                                \
-    long *source = (long *)shmem_malloc(elem_count * sizeof(long));                        \
-    long *dest = (long *)shmem_malloc(elem_count * sizeof(long));                          \
-    /* Initialize the source buffer with data */                                           \
-    for (int j = 0; j < elem_count; j++) {                                                 \
-      source[j] = j;                                                                       \
-    }                                                                                      \
-    double start_time, end_time;                                                           \
-    /* Sync PEs */                                                                         \
-    shmem_barrier_all();                                                                   \
-    /* Do warmup runs */                                                                   \
-    for (int j = 0; j < opts->warmups; j++) {                                              \
-      shmem_##_op##_reduce(SHMEM_TEAM_WORLD, dest, source, elem_count);                    \
-    }                                                                                      \
-    shmem_barrier_all();                                                                   \
-    /* Start timer */                                                                      \
-    start_time = mysecond();                                                               \
-    /* Perform the shmem_reduce operation for the specified number of times */             \
-    for (int j = 0; j < opts->ntimes; j++) {                                               \
-      shmem_##_op##_reduce(SHMEM_TEAM_WORLD, dest, source, elem_count);                    \
-    }                                                                                      \
-    shmem_quiet();                                                                         \
-    /* Stop timer */                                                                       \
-    end_time = mysecond();                                                                 \
-    /* Calculate average time per operation in useconds */                                 \
-    times[i] = (end_time - start_time) * 1e6 / opts->ntimes;                               \
-    /* Calculate bandwidth*/                                                               \
-    bandwidths[i] = calculate_bw(valid_size, times[i]);                                    \
-    /* Free the allocated memory for source and destination arrays */                      \
-    shmem_free(source);                                                                    \
-    shmem_free(dest);                                                                      \
-  }                                                                                        \
-                                                                                           \
-  /* Display results */                                                                    \
-  shmem_barrier_all();                                                                     \
-  if (shmem_my_pe() == 0) {                                                                \
-    display_results(times, msg_sizes, bandwidths, "bw", num_sizes);                        \
-  }                                                                                        \
-  shmem_barrier_all();                                                                     \
-  /* Free the memory allocated for message sizes, times, and bandwidths */                 \
-  free(msg_sizes);                                                                         \
-  free(times);                                                                             \
-  free(bandwidths);                                                                        \
-}
-#elif defined(USE_14)
-#define BENCH_SHMEM_REDUCE_DEFINITION(_op)                                                 \
-void bench_shmem_##_op##_reduce_bw(options * opts) {                                       \
-  printf("using version 1.4 baby!\n"); \
-  /* Ensure there are at least 2 PEs available to run the benchmark */                     \
-  if (!check_if_atleast_2_pes()) {                                                         \
-    return;                                                                                \
-  }                                                                                        \
-  /* Variables for message sizes, times, and bandwidths */                                 \
-  int *msg_sizes;                                                                          \
-  double *times, *bandwidths;                                                              \
-  int num_sizes = 0;                                                                       \
-  /* Setup benchmark */                                                                    \
-  setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,      \
-              &bandwidths);                                                                \
-  int npes = shmem_n_pes();                                                                \
-                                                                                           \
-  /* Setup pSync and pWork arrays */                                                       \
-  long *pSync = (long *)shmem_malloc(SHMEM_COLLECT_SYNC_SIZE * sizeof(long));              \
-  for (int i = 0; i < SHMEM_COLLECT_SYNC_SIZE; i++) {                                      \
-    pSync[i] = SHMEM_SYNC_VALUE;                                                           \
-  }                                                                                        \
-  long *pWrk = (long*) shmem_malloc(SHMEM_REDUCE_MIN_WRKDATA_SIZE *            \
-      sizeof(long));                                                                  \
-  for (int i = 0; i < SHMEM_REDUCE_MIN_WRKDATA_SIZE; i++) {                               \
-    pWrk[i] = SHMEM_SYNC_VALUE;                                                            \
-  }                                                                                        \
-  shmem_barrier_all();                                                                     \
-                                                                                           \
-  /* Run the benchmark */                                                                  \
-  for (int i = 0, size = opts->min_msg_size; size <= opts->max_msg_size; size *= 2, i++) { \
-    /* Validate the message size for the long datatype */                                  \
-    int valid_size = validate_typed_size(size, sizeof(long), "long");                      \
-    msg_sizes[i] = valid_size;                                                             \
-    /* Calculate the number of elements based on the validated size */                     \
-    int elem_count = calculate_elem_count(valid_size, sizeof(long));                       \
-    /* Allocate memory for source and destination arrays */                                \
-    long *source = (long *)shmem_malloc(elem_count * sizeof(long));                        \
-    long *dest = (long *)shmem_malloc(elem_count * sizeof(long));                          \
-    /* Initialize the source buffer with data */                                           \
-    for (int j = 0; j < elem_count; j++) {                                                 \
-      source[j] = j;                                                                       \
-    }                                                                                      \
-    double start_time, end_time;                                                           \
-    /* Sync PEs */                                                                         \
-    shmem_barrier_all();                                                                   \
-    /* Do warmup runs */                                                                   \
-    for (int j = 0; j < opts->warmups; j++) {                                              \
-      shmem_long_##_op##_to_all(dest, source, elem_count, 0, 0, npes, pWrk, pSync);       \
-    }                                                                                      \
-    shmem_barrier_all();                                                                   \
-    /* Start timer */                                                                      \
-    start_time = mysecond();                                                               \
-    /* Perform the shmem_reduce operation for the specified number of times */             \
-    for (int j = 0; j < opts->ntimes; j++) {                                               \
-      shmem_long_##_op##_to_all(dest, source, elem_count, 0, 0, npes, pWrk, pSync);       \
-    }                                                                                      \
-    shmem_quiet();                                                                         \
-    /* Stop timer */                                                                       \
-    end_time = mysecond();                                                                 \
-    /* Calculate average time per operation in useconds */                                 \
-    times[i] = (end_time - start_time) * 1e6 / opts->ntimes;                               \
-    /* Calculate bandwidth*/                                                               \
-    bandwidths[i] = calculate_bw(valid_size, times[i]);                                    \
-    /* Free the allocated memory for source and destination arrays */                      \
-    shmem_free(source);                                                                    \
-    shmem_free(dest);                                                                      \
-  }                                                                                        \
-                                                                                           \
-  /* Display results */                                                                    \
-  shmem_barrier_all();                                                                     \
-  if (shmem_my_pe() == 0) {                                                                \
-    display_results(times, msg_sizes, bandwidths, "bw", num_sizes);                        \
-  }                                                                                        \
-  shmem_barrier_all();                                                                     \
-  /* Free the memory allocated for message sizes, times, and bandwidths */                 \
-  shmem_free(pSync);                                                                       \
-  shmem_free(pWrk);                                                                        \
-  free(msg_sizes);                                                                         \
-  free(times);                                                                             \
-  free(bandwidths);                                                                        \
-}
+#ifdef USE_14
+typedef long element;
+#define REDUCE(op)                                                             \
+  shmem_long_##op##_to_all(dest, source, count, 0, 0, npes,                    \
+                           work + (j % 2) * nw,                                \
+                           sync + (j % 2) * SHMEM_REDUCE_SYNC_SIZE)
+#else
+typedef unsigned long element;
+#define REDUCE(op)                                                             \
+  do {                                                                         \
+    if (shmem_ulong_##op##_reduce(SHMEM_TEAM_WORLD, dest, source, count))      \
+      shmem_global_exit(EXIT_FAILURE);                                         \
+  } while (0)
 #endif
 
-#define BENCH_SHMEM_REDUCE(_op) \
-  BENCH_SHMEM_REDUCE_DEFINITION(_op)
+void bench_shmem_reduce_bw(options *opts) {
+  if (!check_if_atleast_2_pes())
+    shmem_global_exit(EXIT_FAILURE);
 
-BENCH_SHMEM_REDUCE_OPERATIONS(BENCH_SHMEM_REDUCE)
-#undef BENCH_SHMEM_REDUCE
+  int npes = shmem_n_pes(), rank = shmem_my_pe();
+  int *sizes, num_sizes;
+  double *times, *bandwidths;
+  setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &sizes,
+              &times, &bandwidths);
 
+  for (int i = 0, size = opts->min_msg_size; i < num_sizes; ++i, size *= 2) {
+    sizes[i] = validate_typed_size(size, sizeof(element), "long");
+    int count = size / sizeof(element);
+    element *source = shmem_malloc(size);
+    element *dest = shmem_malloc(size);
+    if (!source || !dest)
+      shmem_global_exit(EXIT_FAILURE);
+    // One zero per element keeps products and sums bounded for large PE counts.
+    for (int k = 0; k < count; ++k) {
+      source[k] = rank != k % npes;
+      dest[k] = (element)-1;
+    }
+#ifdef USE_14
+    // A PE may enter the next reduction before all peers have left this one.
+    size_t nw = count / 2 + 1;
+    if (nw < SHMEM_REDUCE_MIN_WRKDATA_SIZE)
+      nw = SHMEM_REDUCE_MIN_WRKDATA_SIZE;
+    long *work = shmem_malloc(2 * nw * sizeof(long));
+    long *sync = shmem_malloc(2 * SHMEM_REDUCE_SYNC_SIZE * sizeof(long));
+    if (!work || !sync)
+      shmem_global_exit(EXIT_FAILURE);
+    for (size_t k = 0; k < 2 * SHMEM_REDUCE_SYNC_SIZE; ++k)
+      sync[k] = SHMEM_SYNC_VALUE;
+#endif
+
+      // Select the operation outside the timed loop.
+#define RUN(op, expected)                                                      \
+  if (!strcmp(opts->bench, "shmem_" #op "_reduce")) {                          \
+    shmem_barrier_all();                                                       \
+    for (int j = 0; j < opts->warmups; ++j) {                                  \
+      REDUCE(op);                                                              \
+    }                                                                          \
+    shmem_barrier_all();                                                       \
+    double start = mysecond();                                                 \
+    for (int j = 0; j < opts->ntimes; ++j) {                                   \
+      REDUCE(op);                                                              \
+    }                                                                          \
+    shmem_quiet();                                                             \
+    times[i] = (mysecond() - start) * 1e6 / opts->ntimes;                      \
+    for (int k = 0; k < count; ++k) {                                          \
+      if (dest[k] != (element)(expected)) {                                    \
+        fprintf(stderr, "PE %d: %s mismatch at element %d\n", rank,            \
+                opts->bench, k);                                               \
+        shmem_global_exit(EXIT_FAILURE);                                       \
+      }                                                                        \
+    }                                                                          \
+  }
+    RUN(and, 0);
+    RUN(or, 1);
+    RUN(xor, (npes - 1) % 2);
+    RUN(max, 1);
+    RUN(min, 0);
+    RUN(sum, npes - 1);
+    RUN(prod, 0);
+#undef RUN
+
+    bandwidths[i] = calculate_bw(size, times[i]);
+    shmem_barrier_all();
+#ifdef USE_14
+    shmem_free(sync);
+    shmem_free(work);
+#endif
+    shmem_free(dest);
+    shmem_free(source);
+  }
+  if (rank == 0)
+    display_results(times, sizes, bandwidths, "bw", num_sizes);
+  free(sizes);
+  free(times);
+  free(bandwidths);
+}
