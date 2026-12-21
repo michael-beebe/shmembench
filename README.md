@@ -50,6 +50,7 @@ Required Options:
                             shmem_collectmem
                             shmem_fcollect
                             shmem_fcollectmem
+                            shmem_{and,or,xor,max,min,sum,prod}_reduce
                             shmem_barrier_all
 
                             shmem_atomic_add
@@ -69,7 +70,7 @@ Required Options:
                            shmem_barrier_all only supports 'latency' (default).
 
 Optional Parameters:
-  --min <size>           Minimum message size in bytes (default: 1)
+  --min <size>           Minimum message size in bytes (default: 8)
                             Note: Not applicable for atomic benchmarks.
                             Note: Not applicable for shmem_barrier_all benchmark.
 
