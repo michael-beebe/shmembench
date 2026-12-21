@@ -82,16 +82,26 @@ bool parse_opts(int argc, char *argv[], options *opts) {
           opts->min_msg_size = (int)size;
         else
           opts->max_msg_size = (int)size;
-      } else if (strcmp(option_name, "ntimes") == 0) {
-        opts->ntimes = atoi(optarg);
-        if (opts->ntimes <= 0) {
-          opts->ntimes = 10; /* Default to 10 if not provided */
-        }
-      } else if (strcmp(option_name, "warmup") == 0 ||
+      } else if (strcmp(option_name, "ntimes") == 0 ||
+                 strcmp(option_name, "warmup") == 0 ||
                  strcmp(option_name, "warmups") == 0) {
-        opts->warmups = atoi(optarg);
-        if (opts->warmups < 0){
-          opts->warmups = DEFAULT_WARMUP_ITERATIONS;
+        bool timed = strcmp(option_name, "ntimes") == 0;
+        char *end;
+        errno = 0;
+        long count = strtol(optarg, &end, 10);
+        if (errno == ERANGE || end == optarg || *end != '\0' ||
+            count < (timed ? 1 : 0) || count > INT_MAX) {
+          if (shmem_my_pe() == 0) {
+            fprintf(stderr, "Invalid --%s count: '%s'. Must be an integer "
+                            "from %d to %d.\n",
+                    option_name, optarg, timed ? 1 : 0, INT_MAX);
+          }
+          return false;
+        }
+        if (timed) {
+          opts->ntimes = (int)count;
+        } else {
+          opts->warmups = (int)count;
         }
       } else if (strcmp(option_name, "stride") == 0) {
         if (opts->bench && (strcmp(opts->bench, "shmem_iput") == 0 ||
@@ -216,9 +226,9 @@ void display_help() {
   printf("\n");
   printf("  --benchtype <type>     Set the benchmark type (bw, bibw, latency)\n");
   printf("                           Pt2pt RMA benchmarks support 'bw' (default) and 'bibw'.\n");
-  printf("                             - Both 'bw' and 'bibw' benchmarks also report latency results.\n");
+  printf("                             - Both 'bw' and 'bibw' report average time per iteration.\n");
   printf("                           Collectives benchmarks support 'bw' (default).\n");
-  printf("                             - The 'bw' benchmark also reports latency results.\n");
+  printf("                             - The 'bw' benchmark also reports average time per iteration.\n");
   printf("                           Atomic benchmarks only support 'latency' (default).\n");
   printf("\nOptional Parameters:\n");
   printf("  --min <size>           Minimum message size in bytes (default: 8)\n");
@@ -231,6 +241,10 @@ void display_help() {
   printf("\n");
   printf("  --ntimes <count>       Number of repetitions.\n");
   printf("                         Average among them is reported (default: 10)\n");
+  printf("\n");
+  printf("  --warmup <count>       Warmup iterations before timing (default: %d).\n",
+         DEFAULT_WARMUP_ITERATIONS);
+  printf("                         Zero disables warmup; --warmups is an alias.\n");
   printf("\n");
   printf("  --stride <value>       Stride value for strided operations, only used by\n");
   printf("                         the shmem_iput and shmem_iget (default: 10)\n");
