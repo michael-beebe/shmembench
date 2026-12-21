@@ -3,6 +3,9 @@
  */
 
 #include "parse_opts.h"
+#include "benchmarks/collectives/shmem_scan.h"
+#include <errno.h>
+#include <limits.h>
 
 /**
   @brief Parses runtime options
@@ -37,6 +40,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
       {"max", required_argument, 0, 0},
       {"ntimes", required_argument, 0, 0},
       {"warmup", required_argument, 0, 0},
+      {"warmups", required_argument, 0, 0},
       {"stride", required_argument, 0, 0},
       {"help", no_argument, 0, 0},
       {0, 0, 0, 0} /* Terminator */
@@ -66,28 +70,25 @@ bool parse_opts(int argc, char *argv[], options *opts) {
           }
           return false;
         }
-      } else if (strcmp(option_name, "min") == 0) {
-        if (opts->bench && (strcmp(opts->bench, "shmem_barrier_all") != 0)) {
-          opts->min_msg_size = atoi(optarg);
-          if (opts->min_msg_size <= 0) {
-            opts->min_msg_size = 1; /* Set a default if not provided */
-          }
-        }
-      } else if (strcmp(option_name, "max") == 0) {
-        if (opts->bench && (strcmp(opts->bench, "shmem_barrier_all") != 0)) {
-          opts->max_msg_size = atoi(optarg);
-          if (opts->max_msg_size <= 0 ||
-              opts->max_msg_size < opts->min_msg_size) {
-            opts->max_msg_size =
-                opts->min_msg_size * 128; /* Set a default max if invalid */
-          }
-        }
+      } else if (strcmp(option_name, "min") == 0 ||
+                 strcmp(option_name, "max") == 0) {
+        char *end;
+        errno = 0;
+        long size = strtol(optarg, &end, 10);
+        if (errno == ERANGE || end == optarg || *end || size <= 0 ||
+            size > INT_MAX)
+          size = 0; /* setup_bench rejects invalid sizes when applicable. */
+        if (strcmp(option_name, "min") == 0)
+          opts->min_msg_size = (int)size;
+        else
+          opts->max_msg_size = (int)size;
       } else if (strcmp(option_name, "ntimes") == 0) {
         opts->ntimes = atoi(optarg);
         if (opts->ntimes <= 0) {
           opts->ntimes = 10; /* Default to 10 if not provided */
         }
-      } else if (strcmp(option_name, "warmups") == 0) {
+      } else if (strcmp(option_name, "warmup") == 0 ||
+                 strcmp(option_name, "warmups") == 0) {
         opts->warmups = atoi(optarg);
         if (opts->warmups < 0){
           opts->warmups = DEFAULT_WARMUP_ITERATIONS;
@@ -111,7 +112,8 @@ bool parse_opts(int argc, char *argv[], options *opts) {
   }
 
   /* return false if benchmark not specified */
-  if (opts->bench == NULL){
+  if (opts->help) return true;
+  if (!opts->bench || !*opts->bench) {
     return false;
   }
 
@@ -124,6 +126,15 @@ bool parse_opts(int argc, char *argv[], options *opts) {
     /* Barrier: default to latency */
     else if (strcmp(opts->bench, "shmem_barrier_all") == 0) {
       opts->benchtype = strdup("latency");
+    }
+#ifdef SHMEMBENCH_HAS_SCAN
+    else if (strcmp(opts->bench, "shmem_sum_inscan") == 0 ||
+             strcmp(opts->bench, "shmem_sum_exscan") == 0) {
+      opts->benchtype = strdup("bw");
+    }
+#endif
+    else if (strstr(opts->bench, "_reduce") != NULL) {
+      opts->benchtype = strdup("bw");
     }
     /* Collectives and pt2pt RMA: default to bw */
     else if (strcmp(opts->bench, "shmem_put") == 0 ||
@@ -149,7 +160,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
       opts->benchtype = strdup("bw");
     }
   }
-  return true;
+  return opts->benchtype != NULL;
 }
 
 /**
@@ -188,6 +199,11 @@ void display_help() {
   printf("                            shmem_collectmem\n");
   printf("                            shmem_fcollect\n");
   printf("                            shmem_fcollectmem\n");
+  printf("                            shmem_{and,or,xor,max,min,sum,prod}_reduce\n");
+#ifdef SHMEMBENCH_HAS_SCAN
+  printf("                            shmem_sum_inscan\n");
+  printf("                            shmem_sum_exscan\n");
+#endif
   printf("                            shmem_barrier_all\n");
   printf("\n");
   printf("                            shmem_atomic_add\n");
@@ -205,7 +221,7 @@ void display_help() {
   printf("                             - The 'bw' benchmark also reports latency results.\n");
   printf("                           Atomic benchmarks only support 'latency' (default).\n");
   printf("\nOptional Parameters:\n");
-  printf("  --min <size>           Minimum message size in bytes (default: 1)\n");
+  printf("  --min <size>           Minimum message size in bytes (default: 8)\n");
   printf("                            Note: Not applicable for atomic benchmarks.\n");
   printf("                            Note: Not applicable for shmem_barrier_all benchmark.\n");
   printf("\n");

@@ -23,6 +23,9 @@ $ make clean
 ```
 
 ## Running
+Scan benchmarks report the largest per-PE average time and compute bandwidth
+from that time and the input bytes per PE. The timing reduction is not timed.
+
 ```text
 Usage:  oshrun -np <num PEs> build/bin/shmembench --bench <routine> --benchtype <type> [options]
 
@@ -50,6 +53,9 @@ Required Options:
                             shmem_collectmem
                             shmem_fcollect
                             shmem_fcollectmem
+                            shmem_{and,or,xor,max,min,sum,prod}_reduce
+                            shmem_sum_inscan (USE_SHMEM_VERSION=15 with OpenSHMEM 1.6+)
+                            shmem_sum_exscan (same requirements as inscan)
                             shmem_barrier_all
 
                             shmem_atomic_add
@@ -69,7 +75,7 @@ Required Options:
                            shmem_barrier_all only supports 'latency' (default).
 
 Optional Parameters:
-  --min <size>           Minimum message size in bytes (default: 1)
+  --min <size>           Minimum message size in bytes (default: 8)
                             Note: Not applicable for atomic benchmarks.
                             Note: Not applicable for shmem_barrier_all benchmark.
 

@@ -5,6 +5,7 @@
 
 #include "shmembench.h"
 #include "parse_opts.h"
+#include <limits.h>
 
 /* Function pointer type for benchmarks without stride */
 typedef void (*benchmark_func_t)(options *opts);
@@ -73,8 +74,17 @@ benchmark_entry_t benchmark_table[] = {
     {"shmem_fcollect", "bw", bench_shmem_fcollect_bw, NULL, NULL, false},
     {"shmem_fcollectmem", "bw", bench_shmem_fcollectmem_bw, NULL, NULL, false},
 
-    {"shmem_sum_inscan", "bw", bench_shmem_sum_inscan_bw, NULL, NULL, false}, 
-    {"shmem_sum_exscan", "bw", bench_shmem_sum_exscan_bw, NULL, NULL, false}, 
+#ifdef SHMEMBENCH_HAS_SCAN
+    {"shmem_sum_inscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
+    {"shmem_sum_exscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
+#endif
+    {"shmem_and_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_or_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_xor_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_max_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_min_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_sum_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_prod_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
 
     {"shmem_barrier_all", "latency", NULL, NULL,
      bench_shmem_barrier_all_latency, false},
@@ -116,6 +126,7 @@ void run_benchmark(options * opts) {
   if (shmem_my_pe() == 0) {
     fprintf(stderr, "Error: Benchmark or benchtype not found.\n");
   }
+  shmem_global_exit(EXIT_FAILURE);
 }
 
 /**
@@ -280,6 +291,13 @@ bool check_if_atleast_2_pes(void) {
  */
 bool setup_bench(int min_msg_size, int max_msg_size, int *num_sizes,
                  int **msg_sizes, double **times, double **results) {
+  if (min_msg_size <= 0 || max_msg_size < min_msg_size ||
+      max_msg_size > INT_MAX / 2) {
+    if (!shmem_my_pe())
+      fprintf(stderr, "Invalid message size range\n");
+    shmem_barrier_all();
+    shmem_global_exit(EXIT_FAILURE);
+  }
   /* Determine the number of message sizes */
   *num_sizes = 0;
   for (int size = min_msg_size; size <= max_msg_size; size *= 2) {
@@ -291,10 +309,10 @@ bool setup_bench(int min_msg_size, int max_msg_size, int *num_sizes,
   *times = (double *)malloc(*num_sizes * sizeof(double));
   *results = (double *)malloc(*num_sizes * sizeof(double));
 
-  if (msg_sizes == NULL || times == NULL || results == NULL ||
-      !(num_sizes > 0)) {
+  if (*msg_sizes == NULL || *times == NULL || *results == NULL ||
+      *num_sizes <= 0) {
     printf(RED_COLOR "\nERROR: " RESET_COLOR "Unable to set up test!\n\n");
-    return false;
+    shmem_global_exit(EXIT_FAILURE);
   }
 
   return true;
