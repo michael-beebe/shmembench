@@ -17,3 +17,12 @@ for max in 8 16x 4294967312; do
   grep -q 'Invalid message size range' <<<"$output"
 done
 echo "Reduction checks passed."
+help=$("$@" "$bench" --help)
+if grep -q 'shmem_sum_inscan' <<<"$help"; then
+  for op in inscan exscan; do
+    output=$("$@" "$bench" --bench "shmem_sum_$op" \
+      --min 8 --max 4096 --warmup 1 --ntimes 3)
+    grep -Eq '^4096 +[0-9]+\.[0-9]+ +[0-9]+\.[0-9]+' <<<"$output"
+  done
+  echo "Scan checks passed."
+fi

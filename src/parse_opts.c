@@ -3,6 +3,7 @@
  */
 
 #include "parse_opts.h"
+#include "benchmarks/collectives/shmem_scan.h"
 #include <errno.h>
 #include <limits.h>
 
@@ -126,6 +127,12 @@ bool parse_opts(int argc, char *argv[], options *opts) {
     else if (strcmp(opts->bench, "shmem_barrier_all") == 0) {
       opts->benchtype = strdup("latency");
     }
+#ifdef SHMEMBENCH_HAS_SCAN
+    else if (strcmp(opts->bench, "shmem_sum_inscan") == 0 ||
+             strcmp(opts->bench, "shmem_sum_exscan") == 0) {
+      opts->benchtype = strdup("bw");
+    }
+#endif
     else if (strstr(opts->bench, "_reduce") != NULL) {
       opts->benchtype = strdup("bw");
     }
@@ -193,6 +200,10 @@ void display_help() {
   printf("                            shmem_fcollect\n");
   printf("                            shmem_fcollectmem\n");
   printf("                            shmem_{and,or,xor,max,min,sum,prod}_reduce\n");
+#ifdef SHMEMBENCH_HAS_SCAN
+  printf("                            shmem_sum_inscan\n");
+  printf("                            shmem_sum_exscan\n");
+#endif
   printf("                            shmem_barrier_all\n");
   printf("\n");
   printf("                            shmem_atomic_add\n");

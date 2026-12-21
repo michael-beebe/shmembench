@@ -74,6 +74,10 @@ benchmark_entry_t benchmark_table[] = {
     {"shmem_fcollect", "bw", bench_shmem_fcollect_bw, NULL, NULL, false},
     {"shmem_fcollectmem", "bw", bench_shmem_fcollectmem_bw, NULL, NULL, false},
 
+#ifdef SHMEMBENCH_HAS_SCAN
+    {"shmem_sum_inscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
+    {"shmem_sum_exscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
+#endif
     {"shmem_and_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
     {"shmem_or_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
     {"shmem_xor_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
