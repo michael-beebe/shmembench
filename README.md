@@ -14,6 +14,11 @@ block-strided RMA. In 1.5 and 1.6 modes, scans require headers advertising
 `DISABLE_SIGNAL_WAIT_UNTIL=1`; selecting it then fails rather than substituting
 another operation. Use a fresh `BUILD_DIR` when changing build options.
 
+In 1.4 mode, broadcast, collect, fcollect, all-to-all and strided all-to-all
+use a barrier before each call to prevent premature reuse of `pSync`.
+The reported time excludes those barriers and includes the final quiet.
+Team-based versions time the batch without inter-call barriers.
+
 To specify a custom compiler path:
 ```bash
 $ make all CC=/path/to/oshcc USE_SHMEM_VERSION=15

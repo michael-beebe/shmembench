@@ -5,6 +5,7 @@
 */
 
 #include "shmem_alltoall.h"
+#include "timing.h"
 
 /**
   @brief Run the bandwidth benchmark for shmem_alltoall
@@ -56,41 +57,15 @@ void bench_shmem_alltoall_bw(options * opts) {
       source[j] = mype + j;
     }
 
-    /* Initialize start and end time */
-    double start_time, end_time;
-
-    /* Sync PEs */
-    shmem_barrier_all();
-
-    /* Do warmup runs */
-    for (int j = 0; j < opts->warmups; j++) {
 #if defined(USE_14)
-      shmem_alltoall64(dest, source, elem_count, 0, 0, npes, pSync);
+    MEASURE_COLLECTIVE(
+        opts, times[i],
+        shmem_alltoall64(dest, source, elem_count, 0, 0, npes, pSync));
 #elif defined(USE_15)
-      shmem_alltoall(SHMEM_TEAM_WORLD, dest, source, elem_count);
-#endif 
-    }
-
-    shmem_barrier_all();
-
-    /* Start timer */
-    start_time = mysecond();
-
-    /* Perform NTIMES shmem_alltoall operations */
-    for (int j = 0; j < opts->ntimes; j++) {
-#if defined(USE_14)
-      shmem_alltoall64(dest, source, elem_count, 0, 0, npes, pSync);
-#elif defined(USE_15)
-      shmem_alltoall(SHMEM_TEAM_WORLD, dest, source, elem_count);
-#endif 
-    }
-    shmem_quiet();
-
-    /* Stop timer */
-    end_time = mysecond();
-
-    /* Calculate average time per operation in useconds */
-    times[i] = (end_time - start_time) * 1e6 / opts->ntimes;
+    MEASURE_COLLECTIVE(
+        opts, times[i],
+        shmem_alltoall(SHMEM_TEAM_WORLD, dest, source, elem_count));
+#endif
 
     /* Calculate bandwidth */
     bandwidths[i] = calculate_bw(valid_size * npes, times[i]);
