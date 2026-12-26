@@ -2,15 +2,15 @@
 
 set -eu
 
-one_pe=0
-if [ "${1:-}" = --one-pe ]; then
-  shift
-  one_pe=1
-fi
+pes=2
+case ${1:-} in
+  --one-pe) pes=1; shift ;;
+  --three-pe) pes=3; shift ;;
+esac
 
 if [ "$#" -lt 2 ]; then
-  echo "Usage: $0 [--one-pe] BENCHMARK LAUNCHER [LAUNCHER_ARGS...]" >&2
-  echo "Use a bounded launcher with two PEs, or one PE with --one-pe." >&2
+  echo "Usage: $0 [--one-pe|--three-pe] BENCHMARK LAUNCHER [LAUNCHER_ARGS...]" >&2
+  echo "Use a bounded launcher with the selected PE count (default: two)." >&2
   exit 1
 fi
 
@@ -32,12 +32,16 @@ awk '/^Avg Time per Barrier \(us\): / { avg = $NF }
      /^Total Time for 7 Barriers \(us\): / { total = $NF }
      END { exit !(avg ~ /^[0-9]+\.[0-9]+$/ && avg+0 > 0 &&
                   total ~ /^[0-9]+\.[0-9]+$/ && total+0 > 0) }' "$output"
-if [ "$one_pe" = 1 ]; then
-  grep -Eq 'Number of PEs: +1$' "$output"
-  for bench in shmem_iput shmem_atomic_add; do
+grep -Eq "Number of PEs: +$pes$" "$output"
+if [ "$pes" != 2 ]; then
+  benches=(shmem_iput)
+  if [ "$pes" = 1 ]; then benches+=(shmem_atomic_add); fi
+  for bench in "${benches[@]}"; do
+    requirement="exactly 2 PEs"
+    if [ "$bench" = shmem_atomic_add ]; then requirement="at least 2 PEs"; fi
     status=0
     "$@" "$benchmark" --bench "$bench" > "$output" 2>&1 || status=$?
-    if [ "$status" != 1 ] || ! grep -q 'at least 2 PEs' "$output" ||
+    if [ "$status" != 1 ] || ! grep -q "$requirement" "$output" ||
        grep -Eq '^(RESULT|NOTIFY_RESULT|Avg Time per |Message Size)' "$output"; then
       cat "$output" >&2
       exit 1

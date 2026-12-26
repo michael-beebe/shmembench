@@ -366,6 +366,8 @@ bool run_workload(options *opts) {
       }
       if (rma && (!overlap || !me))
         fill_payload(source, overlap ? window : slots, span, me, round);
+      if (indices)
+        memset(indices, 0xff, words * sizeof(*indices));
       /* Publish fresh inputs and finish checking counters before any PE
          starts updating the next window. */
       if (atomic || rma || !round || round == (uint64_t)opts->warmups)

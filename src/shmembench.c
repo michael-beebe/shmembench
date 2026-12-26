@@ -10,127 +10,101 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Function pointer type for benchmarks without stride */
-typedef void (*benchmark_func_t)(options *opts);
-
-/* Function pointer type for benchmarks with stride */
-typedef void (*benchmark_func_with_stride_t)(options * opts);
-
-/* Function pointer type for benchmarks without message size parameters (like
- * barriers and atomics) */
-typedef void (*benchmark_func_no_size_t)(options * opts);
-
-/* Mapping of benchmarks and their types to functions */
 typedef struct {
   const char *benchmark;
   const char *benchtype;
-  benchmark_func_t func;
-  benchmark_func_with_stride_t func_with_stride;
-  benchmark_func_no_size_t func_no_size;
-  bool uses_stride;
+  void (*func)(options *opts);
+  enum { ANY_PE_COUNT, EXACTLY_TWO, AT_LEAST_TWO } pes;
 } benchmark_entry_t;
 
 /* Dispatch table for benchmarks */
-benchmark_entry_t benchmark_table[] = {
-    {"shmem_put", "bw", bench_shmem_put_bw, NULL, NULL, false},
-    {"shmem_put", "bibw", bench_shmem_put_bibw, NULL, NULL, false}, 
+static const benchmark_entry_t benchmark_table[] = {
+    {"shmem_put", "bw", bench_shmem_put_bw, EXACTLY_TWO},
+    {"shmem_put", "bibw", bench_shmem_put_bibw, EXACTLY_TWO},
 
-    {"shmem_get", "bw", bench_shmem_get_bw, NULL, NULL, false},
-    {"shmem_get", "bibw", bench_shmem_get_bibw, NULL, NULL, false}, 
+    {"shmem_get", "bw", bench_shmem_get_bw, EXACTLY_TWO},
+    {"shmem_get", "bibw", bench_shmem_get_bibw, EXACTLY_TWO},
 
-    {"shmem_putmem", "bw", bench_shmem_putmem_bw, NULL, NULL, false},
-    {"shmem_putmem", "bibw", bench_shmem_putmem_bibw, NULL, NULL, false}, 
+    {"shmem_putmem", "bw", bench_shmem_putmem_bw, EXACTLY_TWO},
+    {"shmem_putmem", "bibw", bench_shmem_putmem_bibw, EXACTLY_TWO},
 
-    {"shmem_getmem", "bw", bench_shmem_getmem_bw, NULL, NULL, false},
-    {"shmem_getmem", "bibw", bench_shmem_getmem_bibw, NULL, NULL, false}, 
+    {"shmem_getmem", "bw", bench_shmem_getmem_bw, EXACTLY_TWO},
+    {"shmem_getmem", "bibw", bench_shmem_getmem_bibw, EXACTLY_TWO},
 
-    {"shmem_iput", "bw", NULL, bench_shmem_iput_bw, NULL, true},
-    {"shmem_iput", "bibw", NULL, bench_shmem_iput_bibw, NULL, true}, 
- 
-    {"shmem_iget", "bw", NULL, bench_shmem_iget_bw, NULL, true},
-    {"shmem_iget", "bibw", NULL, bench_shmem_iget_bibw, NULL, true}, 
+    {"shmem_iput", "bw", bench_shmem_iput_bw, EXACTLY_TWO},
+    {"shmem_iput", "bibw", bench_shmem_iput_bibw, EXACTLY_TWO},
 
-    {"shmem_put_nbi", "bw", bench_shmem_put_nbi_bw, NULL, NULL, false},
-    {"shmem_put_nbi", "bibw", bench_shmem_put_nbi_bibw, NULL, NULL, false},
+    {"shmem_iget", "bw", bench_shmem_iget_bw, EXACTLY_TWO},
+    {"shmem_iget", "bibw", bench_shmem_iget_bibw, EXACTLY_TWO},
 
-    {"shmem_get_nbi", "bw", bench_shmem_get_nbi_bw, NULL, NULL, false},
-    {"shmem_get_nbi", "bibw", bench_shmem_get_nbi_bibw, NULL, NULL, false},
+    {"shmem_put_nbi", "bw", bench_shmem_put_nbi_bw, EXACTLY_TWO},
+    {"shmem_put_nbi", "bibw", bench_shmem_put_nbi_bibw, EXACTLY_TWO},
 
-    {"shmem_putmem_nbi", "bw", bench_shmem_putmem_nbi_bw, NULL, NULL, false},
-    {"shmem_putmem_nbi", "bibw", bench_shmem_putmem_nbi_bibw, NULL, NULL, false},
+    {"shmem_get_nbi", "bw", bench_shmem_get_nbi_bw, EXACTLY_TWO},
+    {"shmem_get_nbi", "bibw", bench_shmem_get_nbi_bibw, EXACTLY_TWO},
 
-    {"shmem_getmem_nbi", "bw", bench_shmem_getmem_nbi_bw, NULL, NULL, false},
-    {"shmem_getmem_nbi", "bibw", bench_shmem_getmem_nbi_bibw, NULL, NULL, false}, 
+    {"shmem_putmem_nbi", "bw", bench_shmem_putmem_nbi_bw, EXACTLY_TWO},
+    {"shmem_putmem_nbi", "bibw", bench_shmem_putmem_nbi_bibw, EXACTLY_TWO},
 
-    {"shmem_alltoall", "bw", bench_shmem_alltoall_bw, NULL, NULL, false}, 
+    {"shmem_getmem_nbi", "bw", bench_shmem_getmem_nbi_bw, EXACTLY_TWO},
+    {"shmem_getmem_nbi", "bibw", bench_shmem_getmem_nbi_bibw, EXACTLY_TWO},
 
-    {"shmem_alltoalls", "bw", bench_shmem_alltoalls_bw, NULL, NULL, false},
+    {"shmem_alltoall", "bw", bench_shmem_alltoall_bw, AT_LEAST_TWO},
 
-    {"shmem_broadcast", "bw", bench_shmem_broadcast_bw, NULL, NULL, false}, 
+    {"shmem_alltoalls", "bw", bench_shmem_alltoalls_bw, AT_LEAST_TWO},
 
-    {"shmem_collect", "bw", bench_shmem_collect_bw, NULL, NULL, false}, 
+    {"shmem_broadcast", "bw", bench_shmem_broadcast_bw, AT_LEAST_TWO},
 
-    {"shmem_fcollect", "bw", bench_shmem_fcollect_bw, NULL, NULL, false},
+    {"shmem_collect", "bw", bench_shmem_collect_bw, AT_LEAST_TWO},
+
+    {"shmem_fcollect", "bw", bench_shmem_fcollect_bw, AT_LEAST_TWO},
 #ifdef USE_15
-    {"shmem_alltoallmem", "bw", bench_shmem_alltoallmem_bw, NULL, NULL, false},
-    {"shmem_alltoallsmem", "bw", bench_shmem_alltoallsmem_bw, NULL, NULL, false},
-    {"shmem_broadcastmem", "bw", bench_shmem_broadcastmem_bw, NULL, NULL, false},
-    {"shmem_collectmem", "bw", bench_shmem_collectmem_bw, NULL, NULL, false},
-    {"shmem_fcollectmem", "bw", bench_shmem_fcollectmem_bw, NULL, NULL, false},
+    {"shmem_alltoallmem", "bw", bench_shmem_alltoallmem_bw, AT_LEAST_TWO},
+    {"shmem_alltoallsmem", "bw", bench_shmem_alltoallsmem_bw, AT_LEAST_TWO},
+    {"shmem_broadcastmem", "bw", bench_shmem_broadcastmem_bw, AT_LEAST_TWO},
+    {"shmem_collectmem", "bw", bench_shmem_collectmem_bw, AT_LEAST_TWO},
+    {"shmem_fcollectmem", "bw", bench_shmem_fcollectmem_bw, AT_LEAST_TWO},
 #endif
 
 #ifdef SHMEMBENCH_HAS_SCAN
-    {"shmem_sum_inscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
-    {"shmem_sum_exscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
+    {"shmem_sum_inscan", "bw", bench_shmem_sum_scan_bw, AT_LEAST_TWO},
+    {"shmem_sum_exscan", "bw", bench_shmem_sum_scan_bw, AT_LEAST_TWO},
 #endif
-    {"shmem_and_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
-    {"shmem_or_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
-    {"shmem_xor_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
-    {"shmem_max_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
-    {"shmem_min_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
-    {"shmem_sum_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
-    {"shmem_prod_reduce", "bw", bench_shmem_reduce_bw, NULL, NULL, false},
+    {"shmem_and_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
+    {"shmem_or_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
+    {"shmem_xor_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
+    {"shmem_max_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
+    {"shmem_min_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
+    {"shmem_sum_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
+    {"shmem_prod_reduce", "bw", bench_shmem_reduce_bw, AT_LEAST_TWO},
 
-    {"shmem_barrier_all", "latency", NULL, NULL,
-     bench_shmem_barrier_all_latency, false},
+    {"shmem_barrier_all", "latency", bench_shmem_barrier_all_latency, ANY_PE_COUNT},
 
-    {"shmem_atomic_add", "latency", NULL, NULL, bench_shmem_atomic_add_latency,
-     false}, 
-    {"shmem_atomic_compare_swap", "latency", NULL, NULL,
-     bench_shmem_atomic_compare_swap_latency, false}, 
+    {"shmem_atomic_add", "latency", bench_shmem_atomic_add_latency, AT_LEAST_TWO},
+    {"shmem_atomic_compare_swap", "latency", bench_shmem_atomic_compare_swap_latency, AT_LEAST_TWO},
 #ifdef USE_15
-    {"shmem_atomic_fetch_nbi", "latency", NULL, NULL,
-     bench_shmem_atomic_fetch_nbi_latency, false},
+    {"shmem_atomic_fetch_nbi", "latency", bench_shmem_atomic_fetch_nbi_latency, AT_LEAST_TWO},
 #endif
-    {"shmem_atomic_fetch", "latency", NULL, NULL,
-     bench_shmem_atomic_fetch_latency, false}, 
-    {"shmem_atomic_inc", "latency", NULL, NULL, bench_shmem_atomic_inc_latency,
-     false}, 
-    {"shmem_atomic_set", "latency", NULL, NULL, bench_shmem_atomic_set_latency,
-     false}, 
-    {"shmem_atomic_swap", "latency", NULL, NULL,
-     bench_shmem_atomic_swap_latency, false}}; 
+    {"shmem_atomic_fetch", "latency", bench_shmem_atomic_fetch_latency, AT_LEAST_TWO},
+    {"shmem_atomic_inc", "latency", bench_shmem_atomic_inc_latency, AT_LEAST_TWO},
+    {"shmem_atomic_set", "latency", bench_shmem_atomic_set_latency, AT_LEAST_TWO},
+    {"shmem_atomic_swap", "latency", bench_shmem_atomic_swap_latency, AT_LEAST_TWO}};
 
 /**
   @brief Run the selected benchmark
   @param opts Benchmark options given by the user 
  */
 bool run_benchmark(options *opts) {
-  for (int i = 0; i < sizeof(benchmark_table) / sizeof(benchmark_entry_t);
-       i++) {
-    if (!opts->workload_controls &&
-        strcmp(opts->bench, benchmark_table[i].benchmark) == 0 &&
-        strcmp(opts->benchtype, benchmark_table[i].benchtype) == 0) {
-      if (benchmark_table[i].func_no_size != bench_shmem_barrier_all_latency &&
-          !check_if_atleast_2_pes())
+  if (!opts->workload_controls) {
+    for (size_t i = 0; i < sizeof(benchmark_table) / sizeof(*benchmark_table); ++i) {
+      const benchmark_entry_t *entry = &benchmark_table[i];
+      if (strcmp(opts->bench, entry->benchmark) ||
+          strcmp(opts->benchtype, entry->benchtype))
+        continue;
+      if ((entry->pes == EXACTLY_TWO && !check_if_exactly_2_pes()) ||
+          (entry->pes == AT_LEAST_TWO && !check_if_atleast_2_pes()))
         return false;
-      if (benchmark_table[i].uses_stride) {
-        benchmark_table[i].func_with_stride(opts);
-      } else if (benchmark_table[i].func != NULL) {
-        benchmark_table[i].func(opts);
-      } else if (benchmark_table[i].func_no_size != NULL) {
-        benchmark_table[i].func_no_size(opts);
-      }
+      entry->func(opts);
       return true;
     }
   }
