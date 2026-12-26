@@ -174,36 +174,35 @@ double calculate_bibw(int size, double time) {
  */
 double calculate_latency(double time) { return time; }
 
-/**
-  @param times Time array for benchmark timings
-  @param msg_size Message size array
-  @param results BW/Latency array
-  @param benchtype Either "bw", "bibw", or "latency"
-  @param num_sizes Number of rows in the table
- */
-void display_results(double *times, int *msg_size, double *results,
-                     const char *benchtype, int num_sizes) {
+static void display_results_header(bool latency) {
   printf("==============================================\n");
   printf("===          Benchmark Results             ===\n");
   printf("==============================================\n");
 
-  /* Print table headers based on the benchtype */
-  if (strcmp(benchtype, "bw") == 0 || strcmp(benchtype, "bibw") == 0) {
-    printf("%-16s %-16s %-14s\n", "Message Size", "Avg Time (us)", "Avg MiB/s");
-  } else if (strcmp(benchtype, "latency") == 0) {
+  if (latency) {
     printf("%-16s %-16s\n", "Message Size", "Latency (us)");
+  } else {
+    printf("%-16s %-16s %-14s\n", "Message Size", "Avg Time (us)", "Avg MiB/s");
   }
+}
 
-  /* Print each row of the table */
-  for (int i = 0; i < num_sizes; i++) {
-    if (strcmp(benchtype, "latency") == 0) {
-      printf("%-16d %-16.2f\n", msg_size[i], results[i]);
+void display_result(int index, int num_sizes, int size, double time,
+                    double result, const char *benchtype) {
+  if (shmem_my_pe() == 0) {
+    bool latency = strcmp(benchtype, "latency") == 0;
+    if (index == 0)
+      display_results_header(latency);
+    if (latency) {
+      printf("%-16d %-16.2f\n", size, result);
     } else {
-      printf("%-16d %-16.2f %-14.2f\n", msg_size[i], times[i], results[i]);
+      printf("%-16d %-16.2f %-14.2f\n", size, time, result);
     }
+    if (index + 1 == num_sizes)
+      printf("\n");
+    fflush(stdout);
   }
-
-  printf("\n");
+  /* Keep peers out of the next size until PE 0 finishes writing. */
+  shmem_barrier_all();
 }
 
 /**

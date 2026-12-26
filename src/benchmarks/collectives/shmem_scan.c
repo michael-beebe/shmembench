@@ -56,9 +56,9 @@ void bench_shmem_sum_scan_bw(options *opts) {
     shmem_barrier_all();
     shmem_free(dest);
     shmem_free(source);
+
+    display_result(i, num_sizes, sizes[i], times[i], bandwidths[i], "bw");
   }
-  if (rank == 0)
-    display_results(times, sizes, bandwidths, "bw", num_sizes);
   free(sizes);
   free(times);
   free(bandwidths);

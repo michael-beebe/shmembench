@@ -90,14 +90,9 @@ void bench_shmem_put_nbi_bw(options * opts) {
     /* Free the buffers */
     shmem_free(source);
     shmem_free(dest);
-  }
 
-  /* Display results */
-  shmem_barrier_all();
-  if (mype == 0) {
-    display_results(times, msg_sizes, bandwidths, "bw", num_sizes);
+    display_result(i, num_sizes, msg_sizes[i], times[i], bandwidths[i], "bw");
   }
-  shmem_barrier_all();
 
   /* Free memory */
   free(msg_sizes);
@@ -187,14 +182,9 @@ void bench_shmem_put_nbi_bibw(options * opts) {
     /* Free the buffers */
     shmem_free(source);
     shmem_free(dest);
-  }
 
-  /* Display results */
-  shmem_barrier_all();
-  if (mype == 0) {
-    display_results(times, msg_sizes, bandwidths, "bibw", num_sizes);
+    display_result(i, num_sizes, msg_sizes[i], times[i], bandwidths[i], "bibw");
   }
-  shmem_barrier_all();
 
   /* Free memory */
   free(msg_sizes);
@@ -284,14 +274,9 @@ void bench_shmem_put_nbi_latency(options * opts) {
     /* Free the buffers */
     shmem_free(source);
     shmem_free(dest);
-  }
 
-  /* Display results */
-  shmem_barrier_all();
-  if (mype == 0) {
-    display_results(times, msg_sizes, latencies, "latency", num_sizes);
+    display_result(i, num_sizes, msg_sizes[i], times[i], latencies[i], "latency");
   }
-  shmem_barrier_all();
 
   /* Free memory */
   free(msg_sizes);

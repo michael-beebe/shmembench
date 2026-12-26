@@ -96,14 +96,9 @@ void bench_shmem_collect_bw(options * opts) {
     /* Free the allocated memory for source and destination arrays */
     shmem_free(source);
     shmem_free(dest);
-  }
 
-  /* Display results */
-  shmem_barrier_all();
-  if (shmem_my_pe() == 0) {
-    display_results(times, msg_sizes, bandwidths, "bw", num_sizes);
+    display_result(i, num_sizes, msg_sizes[i], times[i], bandwidths[i], "bw");
   }
-  shmem_barrier_all();
 
 #if defined(USE_14)
   /* Free pSync allocated for OpenSHMEM 1.4 path */
