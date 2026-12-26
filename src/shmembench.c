@@ -199,7 +199,11 @@ void display_result(int index, int num_sizes, int size, double time,
     }
     if (index + 1 == num_sizes)
       printf("\n");
-    fflush(stdout);
+    if (ferror(stdout) || fflush(stdout) == EOF) {
+      fprintf(stderr, "PE 0: Failed to write benchmark result to stdout "
+                      "for message size %d bytes\n", size);
+      shmem_global_exit(EXIT_FAILURE);
+    }
   }
   /* Keep peers out of the next size until PE 0 finishes writing. */
   shmem_barrier_all();
