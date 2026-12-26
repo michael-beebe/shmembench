@@ -28,6 +28,15 @@ typedef struct {
   int ntimes;
   int warmups;
   int stride;
+  int window;
+  bool workload_controls;
+  int contexts;
+  int compute_us;
+  int block_size;
+  int mask;
+  bool ready;
+  bool target_explicit;
+  char *target;
 
   /* Option to print help */
   bool help;
@@ -35,6 +44,7 @@ typedef struct {
 
 /* Define default number of warmup iterations */
 #define DEFAULT_WARMUP_ITERATIONS 20
+#define DEFAULT_STRIDE 10
 
 /**
   @brief Parses runtime options

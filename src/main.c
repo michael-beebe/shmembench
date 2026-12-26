@@ -60,10 +60,6 @@ int main(int argc, char *argv[]) {
     Parse options
   */
   options opts;
-  opts.bench = (char *)malloc(100 * sizeof(char));
-  opts.benchtype = (char *)malloc(100 * sizeof(char));
-  /* int min_msg_size, max_msg_size; */
-  /* int ntimes, stride; */
   shmem_barrier_all();
   if (argc == 1) {
     if (mype == 0) {
@@ -106,7 +102,7 @@ int main(int argc, char *argv[]) {
     Run benchmarks
   */
   shmem_barrier_all();
-  run_benchmark(&opts);
+  bool ran = run_benchmark(&opts);
 
   /**
     Finalize the program
@@ -117,5 +113,5 @@ int main(int argc, char *argv[]) {
   free(opts.benchtype);
 
   shmem_finalize();
-  return EXIT_SUCCESS;
+  return ran ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -21,7 +21,7 @@ void bench_shmem_alltoallsmem_bw(options * opts) {
   double *times, *bandwidths;
   int num_sizes = 0;
 
-  /* Setup the benchmark */
+  check_strided_range(opts, shmem_n_pes(), 1);
   setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,
               &bandwidths);
 
@@ -35,12 +35,13 @@ void bench_shmem_alltoallsmem_bw(options * opts) {
     msg_sizes[i] = size;
 
     /* Allocate memory for source and destination arrays */
-    unsigned char *source = (unsigned char *)shmem_malloc(size * npes * opts->stride);
-    unsigned char *dest = (unsigned char *)shmem_malloc(size * npes * opts->stride);
+    size_t bytes = (size_t)size * npes * DEFAULT_STRIDE;
+    unsigned char *source = checked_symmetric_alloc(bytes);
+    unsigned char *dest = checked_symmetric_alloc(bytes);
 
     /* Initialize the source buffer with data */
     for (int j = 0; j < size * npes; j++) {
-      source[j] = (unsigned char) (mype + j );
+      source[j * DEFAULT_STRIDE] = (unsigned char)((unsigned)mype + j);
     }
 
   /* Initialize start and end time */
@@ -52,7 +53,7 @@ void bench_shmem_alltoallsmem_bw(options * opts) {
     /* Do warmup runs */
     for (int j = 0; j < opts->warmups; j++) {
 #if defined(USE_15)
-      shmem_alltoallsmem(SHMEM_TEAM_WORLD, dest, source, opts->stride, opts->stride, size);
+      shmem_alltoallsmem(SHMEM_TEAM_WORLD, dest, source, DEFAULT_STRIDE, DEFAULT_STRIDE, size);
 #endif
     }
 
@@ -64,7 +65,7 @@ void bench_shmem_alltoallsmem_bw(options * opts) {
     /* Perform NTIMES shmem_alltoallsmem operations */
     for (int j = 0; j < opts->ntimes; j++) {
 #if defined(USE_15)
-      shmem_alltoallsmem(SHMEM_TEAM_WORLD, dest, source, opts->stride, opts->stride, size);
+      shmem_alltoallsmem(SHMEM_TEAM_WORLD, dest, source, DEFAULT_STRIDE, DEFAULT_STRIDE, size);
 #endif
     }
     shmem_quiet();

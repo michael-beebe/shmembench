@@ -26,6 +26,11 @@ cat > "$tmp/driver.c" <<'EOF'
 
 int pe;
 
+double __wrap_mysecond(void) {
+  static double now;
+  return ++now;
+}
+
 _Noreturn void shmem_global_exit(int status) {
   fprintf(stderr, "shmem_global_exit(%d)\n", status);
   _exit(status);
@@ -49,6 +54,10 @@ void shmem_getmem(void *dest, const void *source, size_t size, int peer) {
 
 int main(int argc, char **argv) {
   options opts = {.min_msg_size = 8, .max_msg_size = 32, .ntimes = 1};
+  if (argc > 1 && !strcmp(argv[1], "barrier")) {
+    bench_shmem_barrier_all_latency(&opts);
+    return 0;
+  }
   if (argc > 1) {
     // A single size never runs the previous-row visibility check.
     opts.max_msg_size = 8;
@@ -64,18 +73,21 @@ EOF
 # Requires a linker supporting --gc-sections to discard unused benchmark references.
 cc -std=gnu11 -DUSE_15 -I"$tmp" -Isrc/include -ffunction-sections -fdata-sections \
   "$tmp/driver.c" src/shmembench.c src/benchmarks/rma/shmem_getmem.c \
-  -Wl,--gc-sections -o "$tmp/driver"
+  src/benchmarks/collectives/shmem_barrier_all.c \
+  -Wl,--gc-sections,--wrap=mysecond -o "$tmp/driver"
 "$tmp/driver" > "$tmp/output" < "$tmp/output"
 test "$(grep -c 'Benchmark Results' "$tmp/output")" = 1
 grep -Eq '^Message Size +Avg Time \(us\) +Avg MiB/s' "$tmp/output"
 test "$(awk '/^[0-9]/ {print $1}' "$tmp/output")" = $'8\n16\n32'
 
 if [ -c /dev/full ] && [ -w /dev/full ]; then
-  for mode in buffered unbuffered; do
+  for mode in buffered unbuffered barrier; do
     status=0
     "$tmp/driver" "$mode" > /dev/full 2> "$tmp/error" || status=$?
     test "$status" = 1
-    grep -q 'stdout.*8 bytes' "$tmp/error"
+    bytes=8
+    if [ "$mode" = barrier ]; then bytes=0; fi
+    grep -q "stdout.*$bytes bytes" "$tmp/error"
     grep -qx 'shmem_global_exit(1)' "$tmp/error"
   done
 fi

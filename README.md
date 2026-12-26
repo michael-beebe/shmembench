@@ -1,12 +1,18 @@
 ![Logo](extra/logo.png)
 
-Benchmarking suite for OpenSHMEM implementations adhering to either the [v1.4](http://www.openshmem.org/site/sites/default/site_files/OpenSHMEM-1.4.pdf) or [v1.5](http://www.openshmem.org/site/sites/default/site_files/OpenSHMEM-1.5.pdf) specification.
+Benchmarking suite for OpenSHMEM 1.4, 1.5 and selected 1.6 APIs.
 
 ## Building
 By default, the Makefile calls `oshcc`. This assumes you have `oshcc` in your PATH, shmem.h in your CPATH/C_INCLUDE_PATH, and OpenSHMEM libraries in your LD_LIBRARY_PATH:
 ```bash
-$ make all USE_SHMEM_VERSION=15 (or 14 for OpenSHMEM 1.4)
+$ make all USE_SHMEM_VERSION=15
 ```
+
+Use `14` for OpenSHMEM 1.4, `15` (default) for 1.5, or `16` to enable
+block-strided RMA. In 1.5 and 1.6 modes, scans require headers advertising
+1.6 or later. If the library lacks `shmem_signal_wait_until`, build with
+`DISABLE_SIGNAL_WAIT_UNTIL=1`; selecting it then fails rather than substituting
+another operation. Use a fresh `BUILD_DIR` when changing build options.
 
 To specify a custom compiler path:
 ```bash
@@ -140,20 +146,21 @@ Required Options:
                             shmem_atomic_swap
 
   --benchtype <type>     Set the benchmark type (bw, bibw, latency)
+                         or use issue, quiet, window for checked workloads below.
                            Pt2pt RMA benchmarks support 'bw' (default) and 'bibw'.
                              - Both 'bw' and 'bibw' report average time per iteration.
                            Collectives benchmarks support 'bw' (default).
                              - The 'bw' benchmark also reports average time per iteration.
-                           Atomic benchmarks only support 'latency' (default).
-                           shmem_barrier_all only supports 'latency' (default).
+                           Atomic benchmarks default to 'latency'.
+                           shmem_barrier_all supports 'latency' with one or more PEs.
 
 Optional Parameters:
   --min <size>           Minimum message size in bytes (default: 8)
-                            Note: Not applicable for atomic benchmarks.
+                            Note: Ignored by legacy atomic latency benchmarks.
                             Note: Not applicable for shmem_barrier_all benchmark.
 
   --max <size>           Maximum message size in bytes (default: 1024)
-                            Note: Not applicable for atomic benchmarks.
+                            Note: Ignored by legacy atomic latency benchmarks.
                             Note: Not applicable for shmem_barrier_all benchmark.
 
   --ntimes <count>       Number of repetitions.
@@ -162,8 +169,7 @@ Optional Parameters:
   --warmup <count>       Warmup iterations before timing (default: 20).
                          Zero disables warmup; --warmups is an alias.
 
-  --stride <value>       Stride value for strided operations, only used by
-                         the shmem_iput and shmem_iget (default: 10)
+  --stride <value>       RMA stride in elements (default: 10)
 
   --help                 Display this help message
 
@@ -191,7 +197,52 @@ configured for exactly two PEs and a timeout, for example with Open MPI:
 ```sh
 bash scripts/test_measurement_controls.sh build/bin/shmembench \
     oshrun --timeout 30 -np 2
+bash scripts/test_measurement_controls.sh --one-pe build/bin/shmembench \
+    oshrun --timeout 30 -np 1
+bash scripts/test_measurement_controls.sh --three-pe build/bin/shmembench \
+    oshrun --timeout 30 -np 3
 ```
+
+## Checked host workloads
+
+```sh
+oshrun -np 2 build/bin/shmembench --bench shmem_atomic_add \
+    --benchtype window --window 32 --target peer --ntimes 1000 --warmup 100
+```
+
+Each sample issues `--window N` operations (default 1). `issue` stops timing
+before the final quiet, `quiet` includes a quiet per operation, and `window`
+includes one quiet per sample. Each quiet completes the selected context.
+Reported rates exclude operand initialization, validation and barriers.
+Ordinary atomic latency runs keep their aggregate output. Adding a workload
+control such as `--window 1` selects checked per-operation quiet for atomic
+latency. Checked atomics validate `1 <= --min <= --max <= INT_MAX / 2` but
+always operate on one `unsigned long`. For RMA with a bandwidth default,
+explicitly select a checked mode.
+
+| Operations (omit `shmem_` prefix below) | Controls |
+| --- | --- |
+| `atomic_{add,inc,set,fetch,fetch_add,swap,compare_swap,and,or,xor}`, `atomic_fetch_nbi` (1.5+) | `--target peer` (next PE), `self`, or deterministic `random` uses distinct origin slots. Checked compare-and-swap measures successful comparisons, including after warmup. `contended` is ADD only: all PEs update one counter on PE 0. |
+| `p`, `g`, `putmem[_nbi]`, `getmem[_nbi]`, `iput`, `iget`, `ibput` and `ibget` (last two 1.6) | Same uncontended targets. Strided sizes must contain whole `unsigned long` blocks. `--block-size` is 1 for `iput` and `iget`, and 1 through `--stride` elements for `ibput` and `ibget` (default 1). |
+| `test`, `wait_until`, and 1.5+ `_{all,any,some}[_vector]` variants | `--ready 0` selects not-ready tests; waits require ready inputs. Array sizes must contain whole `unsigned long` elements. `--mask 0..100` excludes a percentage of the array prefix; `any` and `some` waits require an unmasked element. |
+| 1.5+ `putmem_signal[_nbi]`, `signal_fetch`, `signal_wait_until`, `putmem_signal_nbi_overlap` | Overlap requires two PEs and `--target peer`. PE 1 computes for `--compute-us N`, polls all slots with one 5-second timeout per window after computation, then checks the payloads before a barrier. |
+
+`--contexts N` rotates explicit contexts between samples for remote operations;
+zero uses default calls. Use at least N warmups to exercise every context.
+Creation time is reported separately. Expect a checked `RESULT` per PE and
+size with microseconds per operation, operations/s and payload MiB/s. Local
+tests, waits and signal fetches report `MiB_per_s=0` and require `--contexts 0`.
+For overlap, PE 1 reports `NOTIFY_RESULT` with mean compute, polling and total
+times in microseconds per window. `first_poll_ready_windows` counts timed windows
+where every slot was ready on its first poll.
+
+Run `bash scripts/test_workloads.sh 15 build/bin/shmembench oshrun --timeout 30 -np 2`
+with the matching build version. Prefix the version with `--no-signal-wait`
+for the disabled build.
+
+With a 1.5 compiler wrapper and a linker supporting `--wrap` and `--gc-sections`,
+run `bash scripts/test_completion_timing.sh oshcc oshrun --timeout 30 -np 2`
+to check explicit-context completion and timing with a controlled clock.
 
 ## Sample Output
 ```text

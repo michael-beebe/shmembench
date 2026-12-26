@@ -10,10 +10,20 @@ BUILD_DIR = ./build
 BIN_DIR = $(BUILD_DIR)/bin
 
 USE_SHMEM_VERSION ?= 15
+DISABLE_SIGNAL_WAIT_UNTIL ?= 0
+ifeq ($(DISABLE_SIGNAL_WAIT_UNTIL), 1)
+    CFLAGS += -DNO_SHMEM_SIGNAL_WAIT_UNTIL
+else ifneq ($(DISABLE_SIGNAL_WAIT_UNTIL), 0)
+    $(error DISABLE_SIGNAL_WAIT_UNTIL must be 0 or 1)
+endif
 ifeq ($(USE_SHMEM_VERSION), 14)
     CFLAGS += -DUSE_14
 else ifeq ($(USE_SHMEM_VERSION), 15)
     CFLAGS += -DUSE_15
+else ifeq ($(USE_SHMEM_VERSION), 16)
+    CFLAGS += -DUSE_15 -DUSE_16
+else
+    $(error USE_SHMEM_VERSION must be 14, 15, or 16)
 endif
 
 SRCS = $(wildcard $(SRC_DIR)/*.c) \

@@ -5,6 +5,7 @@
 */
 
 #include "shmem_alltoalls.h"
+#include <stdint.h>
 
 /**
   @brief Run the bandwidth benchmark for shmem_alltoalls
@@ -21,7 +22,14 @@ void bench_shmem_alltoalls_bw(options * opts) {
   double *times, *bandwidths;
   int num_sizes = 0;
 
-  /* Setup the benchmark */
+#if defined(USE_14)
+  typedef uint64_t element_t;
+  const char *type_name = "uint64_t";
+#else
+  typedef long element_t;
+  const char *type_name = "long";
+#endif
+  check_strided_range(opts, shmem_n_pes(), sizeof(element_t));
   setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,
               &bandwidths);
 
@@ -31,7 +39,7 @@ void bench_shmem_alltoalls_bw(options * opts) {
 
 #if defined(USE_14)
   /* Setup pSync array */
-  long *pSync = (long *)shmem_malloc(SHMEM_ALLTOALLS_SYNC_SIZE * sizeof(long));
+  long *pSync = checked_symmetric_alloc(SHMEM_ALLTOALLS_SYNC_SIZE * sizeof(long));
   for (int i = 0; i < SHMEM_ALLTOALLS_SYNC_SIZE; i++) {
     pSync[i] = SHMEM_SYNC_VALUE;
   }
@@ -40,20 +48,25 @@ void bench_shmem_alltoalls_bw(options * opts) {
 
   /* Run the benchmark */
   for (int i = 0, size = opts->min_msg_size; size <= opts->max_msg_size; size *= 2, i++) {
-    /* Validate the message size for the long datatype */
-    int valid_size = validate_typed_size(size, sizeof(long), "long");
+    int valid_size = validate_typed_size(size, sizeof(element_t), type_name);
     msg_sizes[i] = valid_size;
 
     /* Calculate the number of elements based on the validated size */
-    int elem_count = calculate_elem_count(valid_size, sizeof(long));
+    int elem_count = calculate_elem_count(valid_size, sizeof(element_t));
 
     /* Allocate memory for source and destination arrays */
-    long *source = (long *)shmem_malloc(elem_count * npes * sizeof(long) * opts->stride);
-    long *dest = (long *)shmem_malloc(elem_count * npes * sizeof(long) * opts->stride);
+#if defined(USE_14)
+    size_t source_stride = elem_count, dest_stride = 1;
+#else
+    size_t source_stride = DEFAULT_STRIDE, dest_stride = DEFAULT_STRIDE;
+#endif
+    size_t bytes = (size_t)valid_size * npes;
+    element_t *source = checked_symmetric_alloc(bytes * source_stride);
+    element_t *dest = checked_symmetric_alloc(bytes * dest_stride);
 
     /* Initialize the source buffer with data */
     for (int j = 0; j < elem_count * npes; j++) {
-      source[j] = mype + j;
+      source[j * source_stride] = (element_t)mype + j;
     }
 
     /* Initialize start and end time */
@@ -65,9 +78,9 @@ void bench_shmem_alltoalls_bw(options * opts) {
     /* Do warmup runs */
     for (int j = 0; j < opts->warmups; j++) {
 #if defined(USE_14)
-      shmem_alltoalls64(dest, source, 1, elem_count, elem_count, 0, 0, npes, pSync);
+      shmem_alltoalls64(dest, source, dest_stride, source_stride, elem_count, 0, 0, npes, pSync);
 #elif defined(USE_15)
-      shmem_alltoalls(SHMEM_TEAM_WORLD, dest, source, opts->stride, opts->stride, elem_count);
+      shmem_alltoalls(SHMEM_TEAM_WORLD, dest, source, dest_stride, source_stride, elem_count);
 #endif
     }
 
@@ -79,9 +92,9 @@ void bench_shmem_alltoalls_bw(options * opts) {
     /* Perform NTIMES shmem_alltoalls operations */
     for (int j = 0; j < opts->ntimes; j++) {
 #if defined(USE_14)
-      shmem_alltoalls64(dest, source, 1, elem_count, elem_count, 0, 0, npes, pSync);
+      shmem_alltoalls64(dest, source, dest_stride, source_stride, elem_count, 0, 0, npes, pSync);
 #elif defined(USE_15)
-      shmem_alltoalls(SHMEM_TEAM_WORLD, dest, source, opts->stride, opts->stride, elem_count);
+      shmem_alltoalls(SHMEM_TEAM_WORLD, dest, source, dest_stride, source_stride, elem_count);
 #endif
     }
     shmem_quiet();

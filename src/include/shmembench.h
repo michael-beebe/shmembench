@@ -45,13 +45,14 @@ int calculate_elem_count(int byte_size, size_t type_size);
 
 /**
   @brief Run the selected benchmark
-  @param benchmark The benchmark to be run (e.g., "shmem_put", "shmem_get")
-  @param benchtype The type of benchmark to run, either "bw", "bibw", or
-  "latency"
-  @param opts Benchmark options given by the user 
-  certain benchmarks)
+  @param opts Benchmark options given by the user
+  @return False if the benchmark and mode do not match a supported workload.
  */
-void run_benchmark(options * opts);
+bool run_benchmark(options *opts);
+bool run_workload(options *opts);
+void flush_result(size_t bytes);
+void check_strided_range(const options *opts, int npes, size_t width);
+void *checked_symmetric_alloc(size_t bytes);
 
 /**
   @brief Calculate bandwidth based on message size and time
