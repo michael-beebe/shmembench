@@ -47,6 +47,7 @@ void bench_shmem_barrier_all_latency(options * opts) {
     printf("Avg Time per Barrier (us): %.9f\n", avg_time);
     printf("Total Time for %d Barriers (us): %.9f\n", opts->ntimes, total_time);
     printf("==============================================\n\n");
+    flush_result(0);
   }
 
   shmem_barrier_all();

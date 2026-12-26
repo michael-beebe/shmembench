@@ -669,18 +669,20 @@ bool run_workload(options *opts) {
       }
     }
 #endif
+    /* No PE may print a successful row until every participant validates. */
+    if (!isfinite(elapsed[0]) || elapsed[0] <= 0)
+      fail("invalid or zero elapsed time");
+    if (overlap && me == 1)
+      for (int k = 1; k < 4; ++k)
+        if (!isfinite(elapsed[k]) || elapsed[k] < 0)
+          fail("invalid overlap timing");
     shmem_barrier_all();
     if (!me) {
       for (int pe = 0; pe < npes; ++pe) {
         double timing[4];
         shmem_getmem(timing, elapsed, timing_bytes, pe);
         double seconds = timing[0];
-        if (!isfinite(seconds) || seconds <= 0)
-          fail("invalid or zero elapsed time");
         if (overlap && pe == 1) {
-          for (int k = 1; k < 4; ++k)
-            if (!isfinite(timing[k]) || timing[k] < 0)
-              fail("invalid overlap timing");
           printf("NOTIFY_RESULT bench=%s bytes=%zu pe=1 window=%d ntimes=%d "
                  "warmup=%d "
                  "contexts=%d requested_compute_us=%d compute_us=%.9g "
