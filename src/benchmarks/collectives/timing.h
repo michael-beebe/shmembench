@@ -2,6 +2,16 @@
 #define SHMEMBENCH_COLLECTIVE_TIMING_H
 
 #include "shmembench.h"
+#include <math.h>
+
+static inline double collective_average(double seconds, int ntimes) {
+  double us = seconds * 1e6 / ntimes;
+  if (!isfinite(us) || us <= 0) {
+    fprintf(stderr, "PE %d: invalid collective timing\n", shmem_my_pe());
+    shmem_global_exit(EXIT_FAILURE);
+  }
+  return us;
+}
 
 /* A legacy collective can return before the other PEs have finished using
    pSync. Keep the reuse barriers outside the measured intervals. */
@@ -21,7 +31,7 @@
         shmem_quiet();                                                         \
       elapsed += mysecond() - start;                                           \
     }                                                                          \
-    (average) = elapsed * 1e6 / (opts)->ntimes;                                \
+    (average) = collective_average(elapsed, (opts)->ntimes);                   \
   } while (0)
 #else
 #define MEASURE_COLLECTIVE(opts, average, call)                                \
@@ -38,7 +48,7 @@
         shmem_global_exit(EXIT_FAILURE);                                        \
     }                                                                          \
     shmem_quiet();                                                             \
-    (average) = (mysecond() - start) * 1e6 / (opts)->ntimes;                   \
+    (average) = collective_average(mysecond() - start, (opts)->ntimes);        \
   } while (0)
 #endif
 

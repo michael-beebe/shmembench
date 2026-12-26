@@ -8,6 +8,7 @@ trap 'rm -f "$tmp"/{shmem.h,timing.c,timing}; rmdir "$tmp"' EXIT
 cat > "$tmp/shmem.h" <<'EOF'
 #pragma once
 #include <stdlib.h>
+#define shmem_my_pe() 0
 void shmem_barrier_all(void);
 void shmem_quiet(void);
 #define shmem_global_exit exit
@@ -18,7 +19,9 @@ cat > "$tmp/timing.c" <<'EOF'
 #include <assert.h>
 
 static int ticks, calls, barriers, fail_at;
-double mysecond(void) { return ticks * 1e-6; }
+double mysecond(void) {
+  return (fail_at == -1 ? ticks / 1000 * 1000 : ticks) * 1e-6;
+}
 void shmem_barrier_all(void) {
   ++barriers;
   ticks += 1000;
@@ -51,6 +54,10 @@ for mode in 14 15; do
   cc -std=gnu11 -DUSE_"$mode" -I"$tmp" -Isrc/include -Isrc/benchmarks/collectives \
     "$tmp/timing.c" -o "$tmp/timing"
   "$tmp/timing"
+  status=0
+  output=$("$tmp/timing" -1 2>&1) || status=$?
+  test "$status" = 1
+  grep -q 'invalid collective timing' <<<"$output"
 done
 
 # A team collective can fail during warmup or measurement.
