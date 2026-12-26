@@ -28,12 +28,14 @@
   do {                                                                         \
     shmem_barrier_all();                                                       \
     for (int j = 0; j < (opts)->warmups; ++j) {                                \
-      call;                                                                    \
+      if ((call) != 0)                                                         \
+        shmem_global_exit(EXIT_FAILURE);                                        \
     }                                                                          \
     shmem_barrier_all();                                                       \
     double start = mysecond();                                                 \
     for (int j = 0; j < (opts)->ntimes; ++j) {                                 \
-      call;                                                                    \
+      if ((call) != 0)                                                         \
+        shmem_global_exit(EXIT_FAILURE);                                        \
     }                                                                          \
     shmem_quiet();                                                             \
     (average) = (mysecond() - start) * 1e6 / (opts)->ntimes;                   \
