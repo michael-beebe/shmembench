@@ -4,6 +4,18 @@ set -eu
 # Pass an executable and a bounded launcher configured for at least two PEs.
 bench=$1
 shift
+# Exercise pSync reuse within warmups, measured iterations and across sizes.
+for op in alltoall alltoalls broadcast collect fcollect; do
+  output=$("$@" "$bench" --bench "shmem_$op" \
+    --min 32 --max 64 --warmup 3 --ntimes 9)
+  for bytes in 32 64; do
+    awk -v bytes="$bytes" '$1 == bytes && $2 ~ /^[0-9]+\.[0-9]+$/ &&
+      $3 ~ /^[0-9]+\.[0-9]+$/ && $2 > 0 && $3 > 0 { rows++ }
+      END { exit rows != 1 }' <<<"$output"
+  done
+done
+echo "Repeated collective checks passed."
+
 for op in and or xor max min sum prod; do
   output=$("$@" "$bench" --bench "shmem_${op}_reduce" \
     --min 8 --max 2048 --warmup 1 --ntimes 3)
