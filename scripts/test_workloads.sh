@@ -20,13 +20,14 @@ word_bytes=$(( $(getconf LONG_BIT) / 8 ))
 run() {
   echo "CHECK $*"
   local args=(--ntimes 2 --warmup 1 --window 3 --min 32 --max 32 "$@")
-  local i routine mode window ntimes bytes
+  local i routine mode window ntimes bytes compute_us=0
   for ((i=0; i<${#args[@]}; i+=2)); do
     case ${args[i]} in
       --bench) routine=${args[i+1]} ;;
       --benchtype) mode=${args[i+1]} ;;
       --window) window=${args[i+1]} ;;
       --ntimes) ntimes=${args[i+1]} ;;
+      --compute-us) compute_us=${args[i+1]} ;;
       --min) bytes=${args[i+1]} ;;
     esac
   done
@@ -43,7 +44,8 @@ run() {
     shmem_test*|shmem_wait_until*|shmem_signal_*) observation=1 ;;
   esac
   awk -v bench="$routine" -v mode="$mode" -v window="$window" \
-      -v ntimes="$ntimes" -v bytes="$bytes" -v observation="$observation" '
+      -v ntimes="$ntimes" -v bytes="$bytes" -v observation="$observation" \
+      -v compute_us="$compute_us" '
     function check_numbers(names, fields, i) {
       split(names, fields)
       for (i in fields)
@@ -63,8 +65,8 @@ run() {
     /^NOTIFY_RESULT / {
       if (bench != "shmem_putmem_signal_nbi_overlap" || f["pe"] != 1) exit 1
       check_numbers("compute_us poll_us total_us first_poll_ready_windows requested_compute_us")
-      if (f["total_us"]+0 <= 0 || f["first_poll_ready_windows"]+0 > ntimes ||
-          f["compute_us"]+0 < f["requested_compute_us"]-0.001) exit 1
+      if (f["requested_compute_us"] != compute_us || f["compute_us"]+0 < compute_us-0.001 ||
+          f["total_us"]+0 <= 0 || f["first_poll_ready_windows"]+0 > ntimes) exit 1
       ratio = (f["compute_us"] + f["poll_us"]) / f["total_us"]
       if (ratio < 1-1.01e-8 || ratio > 1+1.01e-8) exit 1
     }

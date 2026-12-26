@@ -156,11 +156,11 @@ Required Options:
 
 Optional Parameters:
   --min <size>           Minimum message size in bytes (default: 8)
-                            Note: Not applicable for atomic benchmarks.
+                            Note: Ignored by legacy atomic latency benchmarks.
                             Note: Not applicable for shmem_barrier_all benchmark.
 
   --max <size>           Maximum message size in bytes (default: 1024)
-                            Note: Not applicable for atomic benchmarks.
+                            Note: Ignored by legacy atomic latency benchmarks.
                             Note: Not applicable for shmem_barrier_all benchmark.
 
   --ntimes <count>       Number of repetitions.
@@ -214,7 +214,9 @@ includes one quiet per sample. Each quiet completes the selected context.
 Reported rates exclude operand initialization, validation and barriers.
 Ordinary atomic latency runs keep their aggregate output. Adding a workload
 control such as `--window 1` selects checked per-operation quiet for atomic
-latency. For RMA with a bandwidth default, explicitly select a checked mode.
+latency. Checked atomics validate `1 <= --min <= --max <= INT_MAX / 2` but
+always operate on one `unsigned long`. For RMA with a bandwidth default,
+explicitly select a checked mode.
 
 | Operations (omit `shmem_` prefix below) | Controls |
 | --- | --- |

@@ -131,6 +131,14 @@ static void fill_payload(unsigned long *source, size_t slots, size_t span,
   }
 }
 
+static unsigned long scalar_payload(int pe, size_t slot, uint64_t round) {
+  unsigned long value;
+  unsigned char *data = (unsigned char *)&value;
+  for (size_t k = 0; k < sizeof(value); ++k)
+    data[k] = payload(pe, slot, k, round);
+  return value;
+}
+
 static int target(const options *opts, int origin, int slot, int npes) {
   if (!strcmp(opts->target, "self"))
     return origin;
@@ -210,6 +218,7 @@ bool run_workload(options *opts) {
   int me = shmem_my_pe(), npes = shmem_n_pes();
   bool contended = !strcmp(opts->target, "contended");
   bool counter = op == ADD || op == INC || op == FETCH_ADD || op == CSWAP;
+  bool fetch = op == FETCH || op == FETCH_NBI;
   bool reset_atomic = atomic && !counter;
   bool overlap = op == SIGNAL_OVERLAP;
   bool observation = op >= SIGNAL_FETCH;
@@ -217,9 +226,8 @@ bool run_workload(options *opts) {
   bool scalar = atomic || op == P || op == G || op == SIGNAL_FETCH ||
                 op == SIGNAL_WAIT || op == TEST || op == WAIT;
   bool get = op == GET || op == GET_NBI || op == G || op == IGET || op == IBGET;
-  bool fetched = op == FETCH || op == FETCH_ADD || op == SWAP || op == CSWAP ||
-                 op == FETCH_NBI || op == G || op == SIGNAL_FETCH ||
-                 op == SIGNAL_WAIT;
+  bool fetched = fetch || op == FETCH_ADD || op == SWAP || op == CSWAP ||
+                 op == G || op == SIGNAL_FETCH || op == SIGNAL_WAIT;
   bool waiting = op == WAIT || op == SIGNAL_WAIT || op == WAIT_ALL ||
                  op == WAIT_ANY || op == WAIT_SOME || op >= WAIT_ALL_VECTOR;
   bool any = op == TEST_ANY || op == WAIT_ANY || op == TEST_ANY_VECTOR ||
@@ -345,14 +353,15 @@ bool run_workload(options *opts) {
       unsigned long input = reset_atomic ? ((unsigned long)round << 3) | 5 : round;
       if (reset_atomic) {
         for (size_t slot = 0; slot < slots; ++slot)
-          dest[slot] = input;
+          dest[slot] = fetch ? scalar_payload(me, slot, round) : input;
         if (returns)
           memset(returns, 0, window * sizeof(*returns));
       }
       if (rma && (!overlap || !me))
         fill_payload(source, overlap ? window : slots, span, me, round);
-      /* Publish fresh operands and sources before any PE starts its window. */
-      if (reset_atomic || rma || !round || round == (uint64_t)opts->warmups)
+      /* Publish fresh inputs and finish checking counters before any PE
+         starts updating the next window. */
+      if (atomic || rma || !round || round == (uint64_t)opts->warmups)
         shmem_barrier_all();
       shmem_ctx_t ctx = opts->contexts
                             ? contexts[round % (uint64_t)opts->contexts]
@@ -560,17 +569,23 @@ bool run_workload(options *opts) {
       if (overlap)
         continue;
       /* All issuers must drain their contexts before targets check or reset. */
-      if (rma || reset_atomic)
+      if (rma || atomic)
         shmem_barrier_all();
-      if (reset_atomic) {
-        unsigned long result = input;
+      if (atomic) {
+        unsigned long result = counter ? round + 1 : input;
         if (op == SET || op == SWAP) result = input + 1;
         if (op == AND) result = input & ~4UL;
         if (op == OR) result = input | 2;
         if (op == XOR) result = input ^ 7;
         for (size_t slot = 0; slot < slots; ++slot) {
-          bool touched = target(opts, slot / window, slot % window, npes) == me;
-          if (dest[slot] != (touched ? result : input))
+          unsigned long expected = counter ? 0 : input;
+          if (fetch)
+            expected = scalar_payload(me, slot, round);
+          else if (contended)
+            expected = me == 0 && slot == 0 ? result * slots : 0;
+          else if (target(opts, slot / window, slot % window, npes) == me)
+            expected = result;
+          if (dest[slot] != expected)
             fail("atomic operand check failed");
         }
       }
@@ -596,12 +611,10 @@ bool run_workload(options *opts) {
         continue;
       }
       for (int j = 0; j < opts->window; ++j) {
-        if (op == G) {
-          unsigned char *data = (unsigned char *)(returns + j);
+        if (op == G || fetch) {
           size_t slot = (size_t)me * window + j;
-          for (size_t k = 0; k < sizeof(*returns); ++k)
-            if (data[k] != payload(peers[j], slot, k, round))
-              fail("scalar get payload check failed");
+          if (returns[j] != scalar_payload(peers[j], slot, round))
+            fail(fetch ? "fetched operand check failed" : "scalar get payload check failed");
         } else if (fetched && returns[j] != (atomic ? input : 7))
           fail("fetched operand check failed");
         if (op == TEST && observed[j] != (size_t)opts->ready)
@@ -631,33 +644,20 @@ bool run_workload(options *opts) {
         }
       }
     }
-    shmem_barrier_all();
-    for (int origin = 0; (counter || overlap) && origin < npes; ++origin) {
-      for (int j = 0; j < opts->window; ++j) {
-        size_t slot = (size_t)origin * (size_t)opts->window + (size_t)j;
-        bool touched = target(opts, origin, j, npes) == me;
-        if (counter) {
-          unsigned long expected = touched ? rounds : 0;
-          if (contended)
-            expected = me == 0 && slot == 0
-                           ? (unsigned long)rounds * (unsigned long)npes *
-                                 (unsigned long)opts->window
-                           : 0;
-          if (dest[slot * span] != expected)
-            fail("final atomic operand check failed");
-        } else {
-          bool updated = origin == 0 && me == 1;
-          unsigned char *d = (unsigned char *)(dest + slot * span);
-          for (size_t k = updated ? bytes : 0; k < span * sizeof(*dest); ++k)
-            if (d[k])
-              fail("unexpected notification payload");
 #ifdef USE_15
-          if (!updated && shmem_signal_fetch(signals + slot) != 0)
-            fail("signal count check failed");
-#endif
-        }
+    if (overlap) {
+      shmem_barrier_all();
+      for (size_t slot = 0; slot < slots; ++slot) {
+        bool updated = me == 1 && slot < window;
+        unsigned char *d = (unsigned char *)(dest + slot * span);
+        for (size_t k = updated ? bytes : 0; k < span * sizeof(*dest); ++k)
+          if (d[k])
+            fail("unexpected notification payload");
+        if (!updated && shmem_signal_fetch(signals + slot) != 0)
+          fail("signal count check failed");
       }
     }
+#endif
     shmem_barrier_all();
     if (!me) {
       for (int pe = 0; pe < npes; ++pe) {
