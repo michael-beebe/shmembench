@@ -115,7 +115,7 @@ benchmark_entry_t benchmark_table[] = {
   @brief Run the selected benchmark
   @param opts Benchmark options given by the user 
  */
-void run_benchmark(options * opts) {
+bool run_benchmark(options *opts) {
   for (int i = 0; i < sizeof(benchmark_table) / sizeof(benchmark_entry_t);
        i++) {
     if (!opts->workload_controls &&
@@ -128,16 +128,14 @@ void run_benchmark(options * opts) {
       } else if (benchmark_table[i].func_no_size != NULL) {
         benchmark_table[i].func_no_size(opts);
       }
-      return;
+      return true;
     }
   }
-  if (run_workload(opts)) return;
+  if (run_workload(opts)) return true;
   if (shmem_my_pe() == 0) {
     fprintf(stderr, "Error: Benchmark or benchtype not found.\n");
   }
-  /* All PEs rejected the same request. Let PE 0 report it before exit. */
-  shmem_barrier_all();
-  shmem_global_exit(EXIT_FAILURE);
+  return false;
 }
 
 /**

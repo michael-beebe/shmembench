@@ -102,7 +102,7 @@ int main(int argc, char *argv[]) {
     Run benchmarks
   */
   shmem_barrier_all();
-  run_benchmark(&opts);
+  bool ran = run_benchmark(&opts);
 
   /**
     Finalize the program
@@ -113,5 +113,5 @@ int main(int argc, char *argv[]) {
   free(opts.benchtype);
 
   shmem_finalize();
-  return EXIT_SUCCESS;
+  return ran ? EXIT_SUCCESS : EXIT_FAILURE;
 }

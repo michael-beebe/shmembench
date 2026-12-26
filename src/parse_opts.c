@@ -80,6 +80,8 @@ bool parse_opts(int argc, char *argv[], options *opts) {
             strcmp(optarg, "quiet") == 0 || strcmp(optarg, "window") == 0) {
           free(opts->benchtype);
           opts->benchtype = strdup(optarg);
+          if (!opts->benchtype)
+            return false;
         } else {
           if (shmem_my_pe() == 0) {
             fprintf(stderr,
