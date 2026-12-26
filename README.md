@@ -33,6 +33,79 @@ To clean all build artifacts:
 $ make clean
 ```
 
+## Optional GPU workloads
+
+`make cuda` and `make hip` build separate C++17 drivers for the OpenSHMEM GPU
+auxiliary draft (v0.2 release, September 13, 2026, sections 16.3.1–5). Neither
+is part of `make all`. Supply the implementation's `shmem.h`, `shmemg.h`,
+device archive, host library and any required registration/link flags.
+
+For **RaiderSHMEM** with a shared host library and device support, retain the
+kernel registration symbol and use shared CUDART on CUDA. Replace `/prefix`
+with the RaiderSHMEM install prefix for each backend and match its GPU architecture:
+
+```sh
+make cuda GPUFLAGS='-arch=sm_90 -I/prefix/include --cudart=shared' \
+  LDFLAGS="-Xlinker --undefined=raidershmem_kernel_state \
+    -Xlinker -rpath -Xlinker /prefix/lib \
+    /prefix/lib/libraidershmem_device.a /prefix/lib/libraidershmem.so"
+make hip GPUFLAGS='--offload-arch=gfx942 -I/prefix/include' \
+  LDFLAGS="-Wl,--undefined=raidershmem_kernel_state -Wl,-rpath,/prefix/lib \
+    /prefix/lib/libraidershmem_device.a /prefix/lib/libraidershmem.so"
+```
+
+The runtime search path points to RaiderSHMEM's library directory. If the
+GPU runtime is also outside the system search path, repeat the `-rpath`
+option with its library directory.
+
+Use exactly two PEs, one distinct GPU per PE. Select the local ordinal with
+`--device` before initialization (default 0; the examples assume one visible
+GPU per PE). Use a launcher timeout that terminates both PEs on a stalled wait
+or quiet. For example, with an Open MPI launcher:
+
+```sh
+oshrun --timeout 60 -np 2 build/bin/shmembench-cuda \
+  --bench shmemg_putmem_nbi --bytes 4096 --window 16 --warmup 20 --ntimes 100
+oshrun --timeout 60 -np 2 build/bin/shmembench-hip \
+  --bench shmemg_putmem_signal --bytes 63 --warmup 20 --ntimes 100
+```
+
+| `--bench` | Work per sample (one GPU thread per PE) |
+| --- | --- |
+| `shmemg_uint64_p`, `shmemg_uint64_g` | Both PEs transfer 8-byte scalars to or from the peer |
+| `shmemg_putmem_nbi`, `shmemg_getmem_nbi` | Both PEs issue byte transfers on distinct window slots |
+| `shmemg_uint64_atomic_add`, `shmemg_uint64_atomic_fetch_add`, `shmemg_uint64_atomic_fetch_add_nbi` | Nonfetching ADD adds the origin PE number plus one to distinct peer operands. Fetching variants add one and check each prior value |
+| `shmemg_putmem_signal` | PE 0 sends a payload and signal, calls quiet and waits for PE 1 to signal back the received bytes; window must be 1 |
+
+Defaults: `--bytes 8 --window 1 --warmup 20 --ntimes 10`. Each warmup and
+timed sample checks both endpoints, guards, returns and participation before
+reuse. For a fixed source PE and slot, payloads of 1 to 3 bytes cycle through
+all possible values before repeating. On the same source PE, a one-byte
+payload repeats every 256 samples at a fixed slot and every 128 slots
+within a window. Payload checks cannot detect a swap of slots 0 and 128
+or a replay with identical bytes and a current signal.
+
+Initialization, allocation, kernel launch, host barriers, validation and
+reporting are outside device timing. The clock is CUDA `%globaltimer` (ns)
+or HIP `wall_clock64` at the reported kHz.
+
+For ordinary windows `GPU_SAMPLE` records ticks from the same start to the
+last call's return and through one `shmemg_quiet` on the issuing thread.
+Loop, dispatch, returned-value stores and intermediate timer overhead are not
+subtracted. Blocking fetch-add includes the reply in issue time. For nonblocking
+fetch-add, the through-quiet time includes completion of the fetch.
+`GPU_RESULT` reports means per window and amortized per operation,
+not individual latencies. Per-PE rates use through-quiet time and RMA payload
+bytes only (1 MiB = 1,048,576 bytes). Signal timing starts when PE 0 has
+observed PE 1's ready flag and ends on the reply wait's return. PE 1's quiet
+after setting the flag may overlap this interval. Report the full round trip,
+not half that time or a window rate.
+
+Require successful launcher and PE exits, `ntimes` samples and one checked
+result per initiating PE (only PE 0 for signal). Discard incomplete runs.
+Record placement, build flags and raw samples across independent launches;
+confirm the physical route separately. These results do not identify it.
+
 ## Running
 Scan benchmarks report the largest per-PE average time and compute bandwidth
 from that time and the input bytes per PE. The timing reduction is not timed.
