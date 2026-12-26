@@ -28,6 +28,14 @@ typedef struct {
   int ntimes;
   int warmups;
   int stride;
+  int window;
+  bool workload_controls;
+  int contexts;
+  int compute_us;
+  int block_size;
+  int mask;
+  bool ready;
+  char *target;
 
   /* Option to print help */
   bool help;

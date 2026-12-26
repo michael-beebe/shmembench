@@ -2,9 +2,15 @@
 
 set -eu
 
+one_pe=0
+if [ "${1:-}" = --one-pe ]; then
+  shift
+  one_pe=1
+fi
+
 if [ "$#" -lt 2 ]; then
-  echo "Usage: $0 BENCHMARK LAUNCHER [LAUNCHER_ARGS...]" >&2
-  echo "The launcher must start exactly two PEs and bound execution time." >&2
+  echo "Usage: $0 [--one-pe] BENCHMARK LAUNCHER [LAUNCHER_ARGS...]" >&2
+  echo "Use a bounded launcher with two PEs, or one PE with --one-pe." >&2
   exit 1
 fi
 
@@ -20,6 +26,15 @@ run() {
   fi
 }
 
+run "$@" "$benchmark" --bench shmem_barrier_all --ntimes 7 --warmups 2
+grep -Eq 'Warmups: +2$' "$output"
+grep -Eq '^Avg Time per Barrier \(us\): [0-9]+\.[0-9]+$' "$output"
+grep -q 'Total Time for 7 Barriers' "$output"
+if [ "$one_pe" = 1 ]; then
+  grep -Eq 'Number of PEs: +1$' "$output"
+  exit 0
+fi
+
 for warmup in default 0 3; do
   args=()
   expected=20
@@ -34,10 +49,6 @@ for warmup in default 0 3; do
   grep -Eq 'Avg Time \(us\) +Avg MiB/s' "$output"
   grep -Eq '^8 +[0-9]+\.[0-9]+ +[0-9]+\.[0-9]+ *$' "$output"
 done
-
-run "$@" "$benchmark" --bench shmem_barrier_all --ntimes 7 --warmups 2
-grep -Eq 'Warmups: +2$' "$output"
-grep -q 'Total Time for 7 Barriers' "$output"
 
 for option in warmup warmups ntimes; do
   values=(-1 invalid 1x 2147483648 999999999999999999999999999 '')

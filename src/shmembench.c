@@ -6,6 +6,8 @@
 #include "shmembench.h"
 #include "parse_opts.h"
 #include <limits.h>
+#include <time.h>
+#include <unistd.h>
 
 /* Function pointer type for benchmarks without stride */
 typedef void (*benchmark_func_t)(options *opts);
@@ -60,19 +62,21 @@ benchmark_entry_t benchmark_table[] = {
     {"shmem_getmem_nbi", "bibw", bench_shmem_getmem_nbi_bibw, NULL, NULL, false}, 
 
     {"shmem_alltoall", "bw", bench_shmem_alltoall_bw, NULL, NULL, false}, 
-    {"shmem_alltoallmem", "bw", bench_shmem_alltoallmem_bw, NULL, NULL, false},
 
     {"shmem_alltoalls", "bw", bench_shmem_alltoalls_bw, NULL, NULL, false},
-    {"shmem_alltoallsmem", "bw", bench_shmem_alltoallsmem_bw, NULL, NULL, false},
 
     {"shmem_broadcast", "bw", bench_shmem_broadcast_bw, NULL, NULL, false}, 
-    {"shmem_broadcastmem", "bw", bench_shmem_broadcastmem_bw, NULL, NULL, false}, 
 
     {"shmem_collect", "bw", bench_shmem_collect_bw, NULL, NULL, false}, 
-    {"shmem_collectmem", "bw", bench_shmem_collectmem_bw, NULL, NULL, false}, 
 
     {"shmem_fcollect", "bw", bench_shmem_fcollect_bw, NULL, NULL, false},
+#ifdef USE_15
+    {"shmem_alltoallmem", "bw", bench_shmem_alltoallmem_bw, NULL, NULL, false},
+    {"shmem_alltoallsmem", "bw", bench_shmem_alltoallsmem_bw, NULL, NULL, false},
+    {"shmem_broadcastmem", "bw", bench_shmem_broadcastmem_bw, NULL, NULL, false},
+    {"shmem_collectmem", "bw", bench_shmem_collectmem_bw, NULL, NULL, false},
     {"shmem_fcollectmem", "bw", bench_shmem_fcollectmem_bw, NULL, NULL, false},
+#endif
 
 #ifdef SHMEMBENCH_HAS_SCAN
     {"shmem_sum_inscan", "bw", bench_shmem_sum_scan_bw, NULL, NULL, false},
@@ -93,8 +97,10 @@ benchmark_entry_t benchmark_table[] = {
      false}, 
     {"shmem_atomic_compare_swap", "latency", NULL, NULL,
      bench_shmem_atomic_compare_swap_latency, false}, 
+#ifdef USE_15
     {"shmem_atomic_fetch_nbi", "latency", NULL, NULL,
-     bench_shmem_atomic_fetch_nbi_latency, false}, 
+     bench_shmem_atomic_fetch_nbi_latency, false},
+#endif
     {"shmem_atomic_fetch", "latency", NULL, NULL,
      bench_shmem_atomic_fetch_latency, false}, 
     {"shmem_atomic_inc", "latency", NULL, NULL, bench_shmem_atomic_inc_latency,
@@ -111,7 +117,8 @@ benchmark_entry_t benchmark_table[] = {
 void run_benchmark(options * opts) {
   for (int i = 0; i < sizeof(benchmark_table) / sizeof(benchmark_entry_t);
        i++) {
-    if (strcmp(opts->bench, benchmark_table[i].benchmark) == 0 &&
+    if (!opts->workload_controls &&
+        strcmp(opts->bench, benchmark_table[i].benchmark) == 0 &&
         strcmp(opts->benchtype, benchmark_table[i].benchtype) == 0) {
       if (benchmark_table[i].uses_stride) {
         benchmark_table[i].func_with_stride(opts);
@@ -123,6 +130,7 @@ void run_benchmark(options * opts) {
       return;
     }
   }
+  if (run_workload(opts)) return;
   if (shmem_my_pe() == 0) {
     fprintf(stderr, "Error: Benchmark or benchtype not found.\n");
   }
@@ -199,14 +207,19 @@ void display_result(int index, int num_sizes, int size, double time,
     }
     if (index + 1 == num_sizes)
       printf("\n");
-    if (ferror(stdout) || fflush(stdout) == EOF) {
-      fprintf(stderr, "PE 0: Failed to write benchmark result to stdout "
-                      "for message size %d bytes\n", size);
-      shmem_global_exit(EXIT_FAILURE);
-    }
+    flush_result(size);
   }
+
   /* Keep peers out of the next size until PE 0 finishes writing. */
   shmem_barrier_all();
+}
+
+void flush_result(size_t bytes) {
+  if (ferror(stdout) || fflush(stdout) == EOF) {
+    fprintf(stderr, "PE 0: Failed to write benchmark result to stdout "
+                    "for message size %zu bytes\n", bytes);
+    shmem_global_exit(EXIT_FAILURE);
+  }
 }
 
 /**
