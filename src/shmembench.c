@@ -6,6 +6,7 @@
 #include "shmembench.h"
 #include "parse_opts.h"
 #include <limits.h>
+#include <stdint.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -291,6 +292,42 @@ bool check_if_atleast_2_pes(void) {
     return false;
   }
   return true;
+}
+
+void *checked_symmetric_alloc(size_t bytes) {
+  void *p = shmem_malloc(bytes);
+  if (!p) {
+    fprintf(stderr, "PE %d: symmetric allocation failed (%zu bytes)\n",
+            shmem_my_pe(), bytes);
+    shmem_global_exit(EXIT_FAILURE);
+  }
+  return p;
+}
+
+/* Check the largest size actually visited, before allocating any buffers. */
+void check_strided_range(const options *opts, int npes, size_t width) {
+  int size = opts->min_msg_size;
+  if (size <= 0 || opts->max_msg_size < size || opts->max_msg_size > INT_MAX / 2)
+    return; /* setup_bench diagnoses invalid ranges. */
+  while (size <= opts->max_msg_size / 2)
+    size *= 2;
+
+  size_t elements = size / width;
+  size_t stride = npes == 1 ? opts->stride : DEFAULT_STRIDE;
+#ifdef USE_14
+  if (npes > 1 && width == sizeof(long))
+    stride = elements; /* shmem_alltoalls64 source stride */
+#endif
+  /* Bandwidth uses int bytes. RMA and byte collectives also used signed
+     element counts; reject overflowing requests even for a fixed stride. */
+  if (opts->stride <= 0 || size > INT_MAX / npes ||
+      ((npes == 1 || width == 1) && elements * npes > INT_MAX / (size_t)opts->stride) ||
+      (width == 1 && elements * npes > INT_MAX / stride) ||
+      (stride && (size_t)size * npes > SIZE_MAX / stride)) {
+    fprintf(stderr, "PE %d: strided size overflow for %s\n", shmem_my_pe(),
+            opts->bench);
+    shmem_global_exit(EXIT_FAILURE);
+  }
 }
 
 /**

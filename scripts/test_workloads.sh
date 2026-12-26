@@ -29,30 +29,51 @@ run() {
     expected=1
     echo "$output" | grep '^NOTIFY_RESULT '
     test "$(echo "$output" | grep -c '^NOTIFY_RESULT .* pe=1 .* check=pass$')" = 1
+    awk '/^NOTIFY_RESULT / {
+      for (i=2; i<=NF; i++) {
+        split($i, a, "=")
+        f[a[1]]=a[2]
+      }
+      split("compute_us poll_us total_us first_poll_ready_windows", fields)
+      for (i in fields)
+        if (f[fields[i]] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
+      if (f["total_us"]+0 <= 0 || f["first_poll_ready_windows"]+0 > f["ntimes"]+0 ||
+          f["compute_us"]+0 < f["requested_compute_us"]-0.001) exit 1
+      delta = f["compute_us"] + f["poll_us"] - f["total_us"]
+      if (delta*delta > 1e-12 * f["total_us"] * f["total_us"]) exit 1
+    }' <<<"$output"
   fi
   test "$(echo "$output" | grep -c '^RESULT .* check=pass$')" = "$expected"
   for ((pe=0; pe<expected; pe++)); do
     test "$(echo "$output" | grep -c "^RESULT .* pe=$pe .* check=pass$")" = 1
   done
-  echo "$output" | awk '/^RESULT / {
-    positive=0
+  local observation=0
+  case " $* " in
+    *" --bench shmem_test"*|*" --bench shmem_wait_until"*|*" --bench shmem_signal_"*) observation=1 ;;
+  esac
+  echo "$output" | awk -v observation="$observation" '/^RESULT / {
+    us=ops=bw=0
     for (i=1; i<=NF; i++) {
       split($i, a, "=")
       if (a[1]=="us" || a[1]=="ops_per_s" || a[1]=="MiB_per_s") {
-        if (a[2] !~ /^[0-9.]+([eE][-+]?[0-9]+)?$/ || !(a[2]+0 > 0)) exit 1
-        positive++
+        if (a[2] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
+        if (a[1]=="us") us=a[2]+0 > 0
+        if (a[1]=="ops_per_s") ops=a[2]+0 > 0
+        if (a[1]=="MiB_per_s") bw=observation ? a[2]+0 == 0 : a[2]+0 > 0
       }
     }
-    if (positive != 3) exit 1
+    if (!us || !ops || !bw) exit 1
   }'
 }
 
 reject() {
+  local diagnostic=$1
+  shift
   echo "REJECT $*"
   status=0
   output=$("${launcher[@]}" "$benchmark" --ntimes 2 --warmup 0 "$@" 2>&1) || status=$?
-  if [ "$status" != 1 ]; then
-    echo "Expected failure status 1, got $status: $output" >&2
+  if [ "$status" != 1 ] || ! grep -Fq -- "$diagnostic" <<<"$output"; then
+    echo "Expected exit 1 and '$diagnostic', got $status: $output" >&2
     exit 1
   fi
   if echo "$output" | grep -Eq '^(RESULT|NOTIFY_RESULT|Avg Time per |Message Size)'; then
@@ -72,12 +93,14 @@ if [ "$version" -ge 15 ]; then
   run --bench shmem_putmem_signal_nbi_overlap --benchtype window --compute-us 1000
   run --bench shmem_putmem_signal_nbi_overlap --benchtype window --compute-us 1000 --contexts 8 --ntimes 9
 else
-  reject --bench shmem_putmem_signal_nbi_overlap --benchtype window
+  reject 'unsupported by selected' --bench shmem_putmem_signal_nbi_overlap --benchtype window
 fi
-reject --bench shmem_atomic_fetch_add --benchtype window --target contended
-reject --bench shmem_atomic_add --compute-us 1
-reject --bench shmem_putmem_signal_nbi_overlap --target self
-reject --bench shmem_putmem_signal_nbi_overlap --compute-us -1
+reject 'contended target' --bench shmem_atomic_fetch_add --benchtype window --target contended
+reject '--compute-us requires' --bench shmem_atomic_add --compute-us 1
+if [ "$version" -ge 15 ]; then
+  reject 'signal overlap requires' --bench shmem_putmem_signal_nbi_overlap --target self
+fi
+reject 'Invalid --compute-us' --bench shmem_putmem_signal_nbi_overlap --compute-us -1
 
 for contexts in 0 1 8 32; do
   run --bench shmem_atomic_add --benchtype window --contexts "$contexts" --ntimes 33
@@ -94,10 +117,10 @@ run --bench shmem_getmem_nbi --benchtype window --contexts 8 --ntimes 9
 if [ "$version" -ge 15 ]; then
   run --bench shmem_putmem_signal_nbi --benchtype window --contexts 8 --ntimes 9
 fi
-reject --bench shmem_test --benchtype issue --contexts 1
-reject --bench shmem_getmem --contexts 1
-reject --bench shmem_atomic_add --contexts -1
-reject --bench shmem_atomic_add --contexts 3x
+reject 'local observations' --bench shmem_test --benchtype issue --contexts 1
+reject 'Benchmark or benchtype not found' --bench shmem_getmem --contexts 1
+reject 'Invalid --contexts' --bench shmem_atomic_add --contexts -1
+reject 'Invalid --contexts' --bench shmem_atomic_add --contexts 3x
 
 output=$("${launcher[@]}" "$benchmark" --bench shmem_atomic_add \
   --min invalid --max 0 --ntimes 2 --warmup 0)
@@ -125,7 +148,7 @@ if [ "$version" -ge 15 ]; then
       shmem_signal_fetch shmem_signal_wait_until; do
     if [ "$bench" = shmem_signal_wait_until ] &&
        [ "$disabled" = 1 ]; then
-      reject --bench "$bench" --benchtype window
+      reject 'disabled in this build' --bench "$bench" --benchtype window
     else
       run --bench "$bench" --benchtype window
     fi
@@ -136,31 +159,38 @@ if [ "$version" -ge 15 ]; then
     done
   done
   run --bench shmem_test_any --benchtype issue --ready 0
+  run --bench shmem_test_any --benchtype issue --mask 100
+  reject 'typed workloads require' --bench shmem_test_all --benchtype issue --min 1 --max 1
   run --bench shmem_test_all --benchtype issue --ready 0 --mask 100
   run --bench shmem_test_some --benchtype issue --mask 100
 else
-  reject --bench shmem_atomic_fetch_nbi --benchtype window
-  reject --bench shmem_alltoallmem
-  reject --bench shmem_test_all --benchtype issue
+  reject 'unsupported by selected' --bench shmem_atomic_fetch_nbi --benchtype window
+  reject 'Benchmark or benchtype not found' --bench shmem_alltoallmem
+  reject 'unsupported by selected' --bench shmem_test_all --benchtype issue
 fi
 if [ "$version" -ge 16 ]; then
   run --bench shmem_ibput --benchtype window --stride 3 --block-size 2
   run --bench shmem_ibget --benchtype window --stride 3 --block-size 2
 else
-  reject --bench shmem_ibput --benchtype window
+  reject 'unsupported by selected' --bench shmem_ibput --benchtype window
 fi
-reject --bench missing
-reject --bench shmem_atomic_add --benchtype bw
-reject --bench shmem_barrier_all --benchtype window
-reject --bench shmem_wait_until --ready 0
-reject --bench shmem_test_all --benchtype issue --min 1 --max 1
-reject --bench shmem_putmem_nbi --benchtype window --min 0
-reject --bench shmem_iput --benchtype quiet --stride 0
-reject --bench shmem_test --benchtype issue --ready 2
-reject --bench shmem_test_all --benchtype issue --mask 101
-reject --bench shmem_atomic_add --window 0
-reject --bench shmem_atomic_add --window 3x
-reject --bench shmem_atomic_add --target elsewhere
-reject --bench shmem_getmem --min 32 --max 8
-reject --bench shmem_getmem --max 2147483647
+reject 'unsupported checked workload' --bench missing
+reject 'Benchmark or benchtype not found' --bench shmem_atomic_add --benchtype bw
+reject 'unsupported checked workload' --bench shmem_barrier_all --benchtype window
+reject 'wait workloads require' --bench shmem_wait_until --ready 0
+reject 'Invalid message size range' --bench shmem_putmem_nbi --benchtype window --min 0
+reject 'stride must be positive' --bench shmem_iput --benchtype quiet --stride 0
+reject 'Invalid --ready' --bench shmem_test --benchtype issue --ready 2
+reject 'Invalid --mask' --bench shmem_test_all --benchtype issue --mask 101
+reject 'Invalid --window' --bench shmem_atomic_add --window 0
+reject 'Invalid --window' --bench shmem_atomic_add --window 3x
+reject 'Invalid --target' --bench shmem_atomic_add --target elsewhere
+reject 'Invalid message size range' --bench shmem_getmem --min 32 --max 8
+reject 'Invalid message size range' --bench shmem_getmem --max 2147483647
+for bench in shmem_iput shmem_iget; do
+  reject 'strided size overflow' --bench "$bench" --min 8 --max 16 --stride 1073741825
+done
+if [ "$version" -ge 15 ]; then
+  reject 'strided size overflow' --bench shmem_alltoallsmem --min 8 --max 8 --stride 268435457
+fi
 echo "Workload controls passed (OpenSHMEM $version)."

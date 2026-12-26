@@ -35,7 +35,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
   opts->min_msg_size = 8;
   opts->max_msg_size = 1024;
   opts->ntimes = 10;
-  opts->stride = 10;
+  opts->stride = DEFAULT_STRIDE;
   opts->window = 1;
   opts->block_size = 1;
   opts->ready = true;
@@ -109,8 +109,11 @@ bool parse_opts(int argc, char *argv[], options *opts) {
       opts->workload_controls = true;
     if (c == 't') {
       if (strcmp(optarg, "peer") && strcmp(optarg, "self") &&
-          strcmp(optarg, "random") && strcmp(optarg, "contended"))
+          strcmp(optarg, "random") && strcmp(optarg, "contended")) {
+        if (!shmem_my_pe())
+          fprintf(stderr, "Invalid --target: %s\n", optarg);
         return false;
+      }
       opts->target = optarg;
       continue;
     }
@@ -210,7 +213,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
   /* Retain the legacy bandwidth benchmarks' invalid-stride fallback. */
   if (opts->stride < 1 && opts->benchtype &&
       (!strcmp(opts->benchtype, "bw") || !strcmp(opts->benchtype, "bibw")))
-    opts->stride = 10;
+    opts->stride = DEFAULT_STRIDE;
   return opts->benchtype != NULL;
 }
 
@@ -296,7 +299,7 @@ void display_help() {
          DEFAULT_WARMUP_ITERATIONS);
   printf("                         Zero disables warmup; --warmups is an alias.\n");
   printf("\n");
-  printf("  --stride <value>       Stride in elements for strided operations (default: 10)\n");
+  printf("  --stride <value>       RMA stride in elements (default: 10)\n");
   printf("\n");
   printf("  --help                 Display this help message\n");
 

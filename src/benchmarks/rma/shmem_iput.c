@@ -22,7 +22,7 @@ void bench_shmem_iput_bw(options * opts) {
   double *times, *bandwidths;
   int num_sizes = 0;
 
-  /* Setup the benchmark */
+  check_strided_range(opts, 1, sizeof(long));
   setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,
               &bandwidths);
 
@@ -36,8 +36,8 @@ void bench_shmem_iput_bw(options * opts) {
     int elem_count = calculate_elem_count(valid_size, sizeof(long));
 
     /* Source and destination arrays plus additional size for opts->stride */
-    long *source = (long *)shmem_malloc((elem_count * opts->stride) * sizeof(long));
-    long *dest = (long *)shmem_malloc((elem_count * opts->stride) * sizeof(long));
+    long *source = checked_symmetric_alloc((size_t)elem_count * opts->stride * sizeof(long));
+    long *dest = checked_symmetric_alloc((size_t)elem_count * opts->stride * sizeof(long));
 
     /* Initialize source buffer */
     for (int j = 0; j < elem_count * opts->stride; j++) {
@@ -119,7 +119,7 @@ void bench_shmem_iput_bibw(options * opts) {
   double *times, *bandwidths;
   int num_sizes = 0;
 
-  /* Setup the benchmark */
+  check_strided_range(opts, 1, sizeof(long));
   setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,
               &bandwidths);
 
@@ -133,8 +133,8 @@ void bench_shmem_iput_bibw(options * opts) {
     int elem_count = calculate_elem_count(valid_size, sizeof(long));
 
     /* Source and destination arrays plus additional size for opts->stride */
-    long *source = (long *)shmem_malloc((elem_count * opts->stride) * sizeof(long));
-    long *dest = (long *)shmem_malloc((elem_count * opts->stride) * sizeof(long));
+    long *source = checked_symmetric_alloc((size_t)elem_count * opts->stride * sizeof(long));
+    long *dest = checked_symmetric_alloc((size_t)elem_count * opts->stride * sizeof(long));
 
     /* Initialize source buffer */
     for (int j = 0; j < elem_count * opts->stride; j++) {
@@ -211,7 +211,7 @@ void bench_shmem_iput_latency(options * opts) {
   double *times, *latencies;
   int num_sizes = 0;
 
-  /* Setup the benchmark */
+  check_strided_range(opts, 1, sizeof(long));
   setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,
               &latencies);
 
@@ -225,8 +225,8 @@ void bench_shmem_iput_latency(options * opts) {
     int elem_count = calculate_elem_count(valid_size, sizeof(long));
 
     /* Source and destination arrays plus additional size for opts->stride */
-    long *source = (long *)shmem_malloc((elem_count * opts->stride) * sizeof(long));
-    long *dest = (long *)shmem_malloc((elem_count * opts->stride) * sizeof(long));
+    long *source = checked_symmetric_alloc((size_t)elem_count * opts->stride * sizeof(long));
+    long *dest = checked_symmetric_alloc((size_t)elem_count * opts->stride * sizeof(long));
 
     /* Initialize source buffer */
     for (int j = 0; j < elem_count * opts->stride; j++) {

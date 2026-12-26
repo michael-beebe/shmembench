@@ -103,11 +103,25 @@ static size_t product(size_t a, size_t b) {
   return a * b;
 }
 
-static void *symmetric(size_t bytes) {
-  void *p = shmem_malloc(bytes);
+static void *scratch(size_t count, size_t width) {
+  void *p = malloc(product(count, width));
   if (!p)
-    fail("workload symmetric allocation failed");
+    fail("workload local allocation failed");
   return p;
+}
+
+/* Zero is reserved for untouched destinations and stride gaps. */
+static unsigned char payload(int pe, size_t slot, size_t offset, uint64_t epoch) {
+  return 1 + ((uint64_t)pe * 31 + slot * 17 + offset + epoch * 47) % 251;
+}
+
+static void fill_payload(unsigned long *source, size_t slots, size_t span,
+                         int pe, uint64_t epoch) {
+  for (size_t slot = 0; slot < slots; ++slot) {
+    unsigned char *p = (unsigned char *)(source + slot * span);
+    for (size_t k = 0; k < span * sizeof(*source); ++k)
+      p[k] = payload(pe, slot, k, epoch);
+  }
 }
 
 static int target(const options *opts, int origin, int slot, int npes) {
@@ -233,7 +247,7 @@ bool run_workload(options *opts) {
     contexts = malloc(product((size_t)opts->contexts, sizeof(*contexts)));
     if (!contexts)
       fail("context handle allocation failed");
-    double *creation = symmetric(sizeof(*creation));
+    double *creation = checked_symmetric_alloc(sizeof(*creation));
     shmem_barrier_all();
     double start = mysecond();
     for (int i = 0; i < opts->contexts; ++i)
@@ -276,50 +290,60 @@ bool run_workload(options *opts) {
         fail("strided workload span overflow");
       span = offset + (size_t)opts->block_size;
     }
-    size_t slots = product((size_t)npes, (size_t)opts->window);
+    size_t window = opts->window;
+    size_t slots = observation ? window : product((size_t)npes, window);
     size_t words = product(slots, span);
     size_t allocation = product(words, sizeof(unsigned long));
-    unsigned long *source = symmetric(allocation),
-                  *dest = symmetric(allocation);
-    unsigned long *returns =
-        symmetric(product((size_t)opts->window, sizeof(*returns)));
-    uint64_t *signals = symmetric(product(slots, sizeof(*signals)));
-    double *elapsed = symmetric(4 * sizeof(*elapsed));
-    size_t *indices =
-        malloc(product(product((size_t)opts->window, span), sizeof(*indices)));
-    size_t *observed = malloc(product((size_t)opts->window, sizeof(*observed)));
-    int *peers = malloc(product((size_t)opts->window, sizeof(*peers)));
-    int *status = calloc(span, sizeof(*status));
-    unsigned long *values = malloc(product(span, sizeof(*values)));
-    if (!indices || !observed || !peers || !status || !values)
-      fail("workload local allocation failed");
+    bool rma = op >= PUT && op <= SIGNAL_OVERLAP;
+    bool signal = op >= SIGNAL && op <= SIGNAL_WAIT;
+    unsigned long *source = rma || op >= TEST ? checked_symmetric_alloc(allocation) : NULL;
+    unsigned long *dest = !observation && op != G ? checked_symmetric_alloc(allocation) : NULL;
+    unsigned long *returns = fetched ? checked_symmetric_alloc(product(window, sizeof(*returns))) : NULL;
+    uint64_t *signals = signal ? checked_symmetric_alloc(product(slots, sizeof(*signals))) : NULL;
+    size_t timing_bytes = (overlap ? 4 : 1) * sizeof(double);
+    double *elapsed = checked_symmetric_alloc(timing_bytes);
+    size_t *indices = some ? scratch(words, sizeof(*indices)) : NULL;
+    size_t *observed = any || some || op == TEST || op == TEST_ALL || op == TEST_ALL_VECTOR
+                           ? scratch(window, sizeof(*observed)) : NULL;
+    int *peers = observation ? NULL : scratch(window, sizeof(*peers));
+    int *status = op >= TEST_ALL ? scratch(span, sizeof(*status)) : NULL;
+    unsigned long *values = op >= TEST_ALL_VECTOR ? scratch(span, sizeof(*values)) : NULL;
     size_t excluded = op >= TEST_ALL ? (uint64_t)span * opts->mask / 100 : 0;
     size_t eligible = span - excluded;
     if (waiting && (any || some) && !eligible)
       fail("wait any/some requires a nonempty eligible set");
-    for (size_t j = 0; j < words; ++j) {
-      source[j] = 7;
-      dest[j] = atomic ? atomic_value(op, 0) : 0;
-    }
-    if (!typed && !scalar)
-      memset(source, 0x5a, allocation);
-    for (size_t j = 0; j < slots; ++j)
+    if (op >= TEST)
+      for (size_t j = 0; j < words; ++j)
+        source[j] = 7;
+    if (atomic)
+      for (size_t j = 0; j < words; ++j)
+        dest[j] = atomic_value(op, 0);
+    if (rma && dest)
+      memset(dest, 0, allocation);
+    if (rma && !overlap)
+      fill_payload(source, slots, span, me, 0);
+    for (size_t j = 0; signals && j < slots; ++j)
       signals[j] = observation ? 7 : 0;
-    for (size_t j = 0; j < span; ++j) {
+    for (size_t j = 0; status && j < span; ++j) {
       status[j] = j < excluded;
-      values[j] = opts->ready ? 7 : 8;
+      if (values) values[j] = opts->ready ? 7 : 8;
     }
-    for (int j = 0; j < opts->window; ++j)
+    for (int j = 0; peers && j < opts->window; ++j)
       peers[j] = target(opts, me, j, npes);
-    memset(elapsed, 0, 4 * sizeof(*elapsed));
+    memset(elapsed, 0, timing_bytes);
     shmem_barrier_all();
     for (uint64_t round = 0; round < rounds; ++round) {
-      if (round == (uint64_t)opts->warmups)
+      if (round == (uint64_t)opts->warmups) {
         shmem_barrier_all();
+        /* No outstanding warmup GET may still be reading the source. */
+        if (rma && !overlap && opts->warmups) {
+          fill_payload(source, slots, span, me, 1);
+          shmem_barrier_all();
+        }
+      }
       if (overlap) {
         if (!me)
-          memset(source, (int)(round % 251) + 1,
-                 (size_t)opts->window * span * sizeof(*source));
+          fill_payload(source, window, span, me, round);
         shmem_barrier_all();
       }
       shmem_ctx_t ctx = opts->contexts
@@ -340,9 +364,16 @@ bool run_workload(options *opts) {
             first_polls_ready = false;
         for (int j = 0; j < opts->window; ++j) {
           uint64_t value;
-          while ((value = shmem_signal_fetch(signals + j)) != round + 1)
+          while ((value = shmem_signal_fetch(signals + j)) != round + 1) {
             if (value > round + 1)
               fail("notification advanced beyond current sample");
+            if (mysecond() - compute_end >= 5.0) {
+              fprintf(stderr, "PE %d: notification timeout after 5 s: slot=%d "
+                              "expected=%llu observed=%llu\n", me, j,
+                      (unsigned long long)(round + 1), (unsigned long long)value);
+              shmem_global_exit(EXIT_FAILURE);
+            }
+          }
         }
         double stop = mysecond();
         if (round >= (uint64_t)opts->warmups) {
@@ -353,24 +384,25 @@ bool run_workload(options *opts) {
         }
         /* Check visibility before any barrier can supply completion. */
         for (int j = 0; j < opts->window; ++j) {
-          unsigned char *payload = (unsigned char *)(dest + (size_t)j * span);
+          unsigned char *data = (unsigned char *)(dest + (size_t)j * span);
           for (size_t k = 0; k < bytes; ++k)
-            if (payload[k] != (unsigned char)(round % 251 + 1))
+            if (data[k] != payload(0, j, k, round))
               fail("notification payload check failed");
         }
         continue;
       }
 #endif
       for (int j = 0; j < opts->window; ++j) {
-        size_t slot = (size_t)me * (size_t)opts->window + (size_t)j;
-        unsigned long *s = source + slot * span, *d = dest + slot * span;
+        size_t slot = observation ? (size_t)j : (size_t)me * window + j;
+        unsigned long *s = source ? source + slot * span : NULL;
+        unsigned long *d = dest ? dest + slot * span : NULL;
         if (contended)
           d = dest;
-        unsigned long *r = returns + j;
+        unsigned long *r = returns ? returns + j : NULL;
 #ifdef USE_15
-        size_t *ix = indices + (size_t)j * span;
+        size_t *ix = indices ? indices + (size_t)j * span : NULL;
 #endif
-        int pe = peers[j];
+        int pe = peers ? peers[j] : me;
         unsigned long compare = opts->ready ? 7 : 8;
         switch (op) {
         case ADD:
@@ -416,7 +448,7 @@ bool run_workload(options *opts) {
           ISSUE(getmem_nbi, d, s, bytes, pe);
           break;
         case P:
-          ISSUE(ulong_p, d, 7, pe);
+          ISSUE(ulong_p, d, *s, pe);
           break;
         case G:
           *r = ISSUE(ulong_g, s, pe);
@@ -527,7 +559,14 @@ bool run_workload(options *opts) {
       if (round >= (uint64_t)opts->warmups)
         *elapsed += duration;
       for (int j = 0; j < opts->window; ++j) {
-        if (fetched && returns[j] != (atomic ? atomic_value(op, round) : 7))
+        if (op == G) {
+          unsigned char *data = (unsigned char *)(returns + j);
+          size_t slot = (size_t)me * window + j;
+          for (size_t k = 0; k < sizeof(*returns); ++k)
+            if (data[k] != payload(peers[j], slot, k,
+                                  opts->warmups && round >= (uint64_t)opts->warmups))
+              fail("scalar get payload check failed");
+        } else if (fetched && returns[j] != (atomic ? atomic_value(op, round) : 7))
           fail("fetched operand check failed");
         if (op == TEST && observed[j] != (size_t)opts->ready)
           fail("scalar test result check failed");
@@ -557,7 +596,7 @@ bool run_workload(options *opts) {
       }
     }
     shmem_barrier_all();
-    for (int origin = 0; origin < npes; ++origin) {
+    for (int origin = 0; dest && origin < npes; ++origin) {
       for (int j = 0; j < opts->window; ++j) {
         size_t slot = (size_t)origin * (size_t)opts->window + (size_t)j;
         bool touched = target(opts, origin, j, npes) == me;
@@ -570,24 +609,19 @@ bool run_workload(options *opts) {
                            : 0;
           if (dest[slot * span] != expected)
             fail("final atomic operand check failed");
-        } else if (!observation && op != G) {
+        } else {
           bool updated = get ? origin == me : touched;
           if (overlap)
             updated = origin == 0 && me == 1;
-          if (strided || op == P) {
-            for (size_t k = 0; k < span; ++k) {
-              bool payload = !strided || k % (size_t)opts->stride <
-                                             (size_t)opts->block_size;
-              if (dest[slot * span + k] != (updated && payload ? 7UL : 0UL))
-                fail("strided/scalar payload check failed");
-            }
-          } else {
-            unsigned char *d = (unsigned char *)(dest + slot * span);
-            unsigned char value =
-                overlap ? (unsigned char)((rounds - 1) % 251 + 1) : 0x5a;
-            for (size_t k = 0; k < bytes; ++k)
-              if (d[k] != (updated ? value : 0))
-                fail("RMA payload check failed");
+          int source_pe = get ? peers[j] : origin;
+          uint64_t epoch = overlap ? rounds - 1 : opts->warmups != 0;
+          unsigned char *d = (unsigned char *)(dest + slot * span);
+          for (size_t k = 0; k < span * sizeof(*dest); ++k) {
+            bool active = strided ? (k / sizeof(*dest)) % opts->stride <
+                                        (size_t)opts->block_size : k < bytes;
+            unsigned char expected = updated && active ? payload(source_pe, slot, k, epoch) : 0;
+            if (d[k] != expected)
+              fail("RMA payload check failed");
           }
 #ifdef USE_15
           if ((op == SIGNAL || op == SIGNAL_NBI || overlap) &&
@@ -601,7 +635,7 @@ bool run_workload(options *opts) {
     if (!me) {
       for (int pe = 0; pe < npes; ++pe) {
         double timing[4];
-        shmem_getmem(timing, elapsed, sizeof(timing), pe);
+        shmem_getmem(timing, elapsed, timing_bytes, pe);
         double seconds = timing[0];
         if (!isfinite(seconds) || seconds <= 0)
           fail("invalid or zero elapsed time");
@@ -630,16 +664,16 @@ bool run_workload(options *opts) {
                opts->window, opts->ntimes, opts->warmups, opts->contexts,
                opts->stride, opts->block_size, opts->ready, opts->mask,
                seconds * 1e6 / count, count / seconds,
-               count * bytes / seconds / 1048576.0);
+               observation ? 0.0 : count * bytes / seconds / 1048576.0);
       }
       flush_result(bytes);
     }
     shmem_barrier_all();
     shmem_free(elapsed);
-    shmem_free(signals);
-    shmem_free(returns);
-    shmem_free(dest);
-    shmem_free(source);
+    if (signals) shmem_free(signals);
+    if (returns) shmem_free(returns);
+    if (dest) shmem_free(dest);
+    if (source) shmem_free(source);
     free(values);
     free(status);
     free(peers);

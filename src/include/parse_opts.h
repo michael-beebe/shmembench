@@ -43,6 +43,7 @@ typedef struct {
 
 /* Define default number of warmup iterations */
 #define DEFAULT_WARMUP_ITERATIONS 20
+#define DEFAULT_STRIDE 10
 
 /**
   @brief Parses runtime options

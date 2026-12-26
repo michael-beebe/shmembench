@@ -54,6 +54,8 @@ int calculate_elem_count(int byte_size, size_t type_size);
 void run_benchmark(options * opts);
 bool run_workload(options *opts);
 void flush_result(size_t bytes);
+void check_strided_range(const options *opts, int npes, size_t width);
+void *checked_symmetric_alloc(size_t bytes);
 
 /**
   @brief Calculate bandwidth based on message size and time

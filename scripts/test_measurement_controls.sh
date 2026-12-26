@@ -28,8 +28,10 @@ run() {
 
 run "$@" "$benchmark" --bench shmem_barrier_all --ntimes 7 --warmups 2
 grep -Eq 'Warmups: +2$' "$output"
-grep -Eq '^Avg Time per Barrier \(us\): [0-9]+\.[0-9]+$' "$output"
-grep -q 'Total Time for 7 Barriers' "$output"
+awk '/^Avg Time per Barrier \(us\): / { avg = $NF }
+     /^Total Time for 7 Barriers \(us\): / { total = $NF }
+     END { exit !(avg ~ /^[0-9]+\.[0-9]+$/ && avg+0 > 0 &&
+                  total ~ /^[0-9]+\.[0-9]+$/ && total+0 > 0) }' "$output"
 if [ "$one_pe" = 1 ]; then
   grep -Eq 'Number of PEs: +1$' "$output"
   exit 0

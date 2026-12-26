@@ -146,6 +146,7 @@ Required Options:
                             shmem_atomic_swap
 
   --benchtype <type>     Set the benchmark type (bw, bibw, latency)
+                         or use issue, quiet, window for checked workloads below.
                            Pt2pt RMA benchmarks support 'bw' (default) and 'bibw'.
                              - Both 'bw' and 'bibw' report average time per iteration.
                            Collectives benchmarks support 'bw' (default).
@@ -168,7 +169,7 @@ Optional Parameters:
   --warmup <count>       Warmup iterations before timing (default: 20).
                          Zero disables warmup; --warmups is an alias.
 
-  --stride <value>       Stride in elements for strided operations (default: 10)
+  --stride <value>       RMA stride in elements (default: 10)
 
   --help                 Display this help message
 
@@ -217,15 +218,18 @@ latency. For RMA with a bandwidth default, explicitly select a checked mode.
 | Operations (omit `shmem_` prefix below) | Controls |
 | --- | --- |
 | `atomic_{add,inc,set,fetch,fetch_add,swap,compare_swap,and,or,xor}`, `atomic_fetch_nbi` (1.5+) | `--target peer` (next PE), `self`, or deterministic `random` uses distinct origin slots. `contended` is ADD only: all PEs update one counter on PE 0. |
-| `p`, `g`, `putmem[_nbi]`, `getmem[_nbi]`, `iput`, `iget`, `ibput` and `ibget` (last two 1.6) | Same uncontended targets. Strided sizes must contain whole `unsigned long` blocks. `--block-size` defaults to 1 and cannot exceed `--stride`. |
-| `test`, `wait_until`, and 1.5+ `_{all,any,some}[_vector]` variants | `--ready 0` selects not-ready tests; waits require ready inputs. `--mask 0..100` excludes a percentage of the array prefix. |
-| 1.5+ `putmem_signal[_nbi]`, `signal_fetch`, `signal_wait_until`, `putmem_signal_nbi_overlap` | Overlap uses two PEs: PE 1 computes for `--compute-us N`, polls, then checks changing data before a barrier. |
+| `p`, `g`, `putmem[_nbi]`, `getmem[_nbi]`, `iput`, `iget`, `ibput` and `ibget` (last two 1.6) | Same uncontended targets. Strided sizes must contain whole `unsigned long` blocks. `--block-size` is 1 for `iput` and `iget`, and 1 through `--stride` elements for `ibput` and `ibget` (default 1). |
+| `test`, `wait_until`, and 1.5+ `_{all,any,some}[_vector]` variants | `--ready 0` selects not-ready tests; waits require ready inputs. Array sizes must contain whole `unsigned long` elements. `--mask 0..100` excludes a percentage of the array prefix; `any` and `some` waits require an unmasked element. |
+| 1.5+ `putmem_signal[_nbi]`, `signal_fetch`, `signal_wait_until`, `putmem_signal_nbi_overlap` | Overlap requires two PEs and `--target peer`. PE 1 computes for `--compute-us N`, polls all slots with one 5-second timeout per window after computation, then checks the payloads before a barrier. |
 
 `--contexts N` rotates explicit contexts between samples for remote operations;
 zero uses default calls. Use at least N warmups to exercise every context.
 Creation time is reported separately. Expect a checked `RESULT` per PE and
-size with microseconds per operation, operations/s and payload MiB/s. For
-overlap, PE 1 instead reports `NOTIFY_RESULT` in microseconds per window.
+size with microseconds per operation, operations/s and payload MiB/s. Local
+tests, waits and signal fetches report `MiB_per_s=0` and require `--contexts 0`.
+For overlap, PE 1 reports `NOTIFY_RESULT` with mean compute, polling and total
+times in microseconds per window. `first_poll_ready_windows` counts timed windows
+where every slot was ready on its first poll.
 
 Run `bash scripts/test_workloads.sh 15 build/bin/shmembench oshrun --timeout 30 -np 2`
 with the matching build version. Prefix the version with `--no-signal-wait`
