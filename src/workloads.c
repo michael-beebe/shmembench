@@ -112,7 +112,14 @@ static void *scratch(size_t count, size_t width) {
 
 /* Zero is reserved for untouched destinations and stride gaps. */
 static unsigned char payload(int pe, size_t slot, size_t offset, uint64_t epoch) {
-  return 1 + ((uint64_t)pe * 31 + slot * 17 + offset + epoch * 47) % 251;
+  uint64_t x = offset * UINT64_C(0x9e3779b97f4a7c15);
+  x ^= (uint64_t)slot * UINT64_C(0xbf58476d1ce4e5b9);
+  x ^= (uint64_t)pe * UINT64_C(0x94d049bb133111eb);
+  /* Mix high address bits before reducing to a byte. Spread the base-255
+     digits of the round across the payload, changing even one-byte puts. */
+  static const uint64_t place[] = {1, 255, 65025, 16581375, 4228250625};
+  uint64_t digit = epoch / place[offset % 5];
+  return 1 + ((x ^ (x >> 32)) % 255 + epoch + digit) % 255;
 }
 
 static void fill_payload(unsigned long *source, size_t slots, size_t span,
@@ -138,7 +145,7 @@ static int target(const options *opts, int origin, int slot, int npes) {
 }
 
 static unsigned long atomic_value(enum operation op, uint64_t rounds) {
-  if (op == ADD || op == INC || op == FETCH_ADD)
+  if (op == ADD || op == INC || op == FETCH_ADD || op == CSWAP)
     return (unsigned long)rounds;
   if (op == FETCH || op == FETCH_NBI)
     return 7;
@@ -155,6 +162,23 @@ static void complete(shmem_ctx_t ctx, int explicit_contexts) {
   else
     shmem_quiet();
 }
+
+#ifdef USE_15
+static bool poll_notification(const uint64_t *signals, int slot, uint64_t expected,
+                              double start, double *stop) {
+  uint64_t value = shmem_signal_fetch(signals + slot);
+  *stop = mysecond();
+  if (*stop - start >= 5.0) {
+    fprintf(stderr, "PE %d: notification timeout after 5 s: slot=%d "
+                    "expected=%llu observed=%llu\n", shmem_my_pe(), slot,
+            (unsigned long long)expected, (unsigned long long)value);
+    shmem_global_exit(EXIT_FAILURE);
+  }
+  if (value > expected)
+    fail("notification advanced beyond current sample");
+  return value == expected;
+}
+#endif
 
 #define ISSUE(name, ...)                                                       \
   (opts->contexts ? shmem_ctx_##name(ctx, __VA_ARGS__)                         \
@@ -320,8 +344,6 @@ bool run_workload(options *opts) {
         dest[j] = atomic_value(op, 0);
     if (rma && dest)
       memset(dest, 0, allocation);
-    if (rma && !overlap)
-      fill_payload(source, slots, span, me, 0);
     for (size_t j = 0; signals && j < slots; ++j)
       signals[j] = observation ? 7 : 0;
     for (size_t j = 0; status && j < span; ++j) {
@@ -331,21 +353,13 @@ bool run_workload(options *opts) {
     for (int j = 0; peers && j < opts->window; ++j)
       peers[j] = target(opts, me, j, npes);
     memset(elapsed, 0, timing_bytes);
-    shmem_barrier_all();
     for (uint64_t round = 0; round < rounds; ++round) {
-      if (round == (uint64_t)opts->warmups) {
+      if (rma && (!overlap || !me))
+        fill_payload(source, overlap ? window : slots, span, me, round);
+      /* Publish GET sources and finish checking the previous PUT targets
+         before any PE starts writing the next window. */
+      if (rma || !round || round == (uint64_t)opts->warmups)
         shmem_barrier_all();
-        /* No outstanding warmup GET may still be reading the source. */
-        if (rma && !overlap && opts->warmups) {
-          fill_payload(source, slots, span, me, 1);
-          shmem_barrier_all();
-        }
-      }
-      if (overlap) {
-        if (!me)
-          fill_payload(source, window, span, me, round);
-        shmem_barrier_all();
-      }
       shmem_ctx_t ctx = opts->contexts
                             ? contexts[round % (uint64_t)opts->contexts]
                             : SHMEM_CTX_DEFAULT;
@@ -358,29 +372,20 @@ bool run_workload(options *opts) {
           for (int k = 0; k < 256; ++k)
             work = work * UINT64_C(6364136223846793005) + 1;
         double compute_end = mysecond();
-        bool first_polls_ready = true;
+        double stop = compute_end;
+        int first_pending = opts->window;
         for (int j = 0; j < opts->window; ++j)
-          if (shmem_signal_fetch(signals + j) != round + 1)
-            first_polls_ready = false;
-        for (int j = 0; j < opts->window; ++j) {
-          uint64_t value;
-          while ((value = shmem_signal_fetch(signals + j)) != round + 1) {
-            if (value > round + 1)
-              fail("notification advanced beyond current sample");
-            if (mysecond() - compute_end >= 5.0) {
-              fprintf(stderr, "PE %d: notification timeout after 5 s: slot=%d "
-                              "expected=%llu observed=%llu\n", me, j,
-                      (unsigned long long)(round + 1), (unsigned long long)value);
-              shmem_global_exit(EXIT_FAILURE);
-            }
-          }
-        }
-        double stop = mysecond();
+          if (!poll_notification(signals, j, round + 1, compute_end, &stop) &&
+              first_pending == opts->window)
+            first_pending = j;
+        for (int j = first_pending; j < opts->window; ++j)
+          while (!poll_notification(signals, j, round + 1, compute_end, &stop))
+            ;
         if (round >= (uint64_t)opts->warmups) {
           elapsed[0] += stop - start;
           elapsed[1] += compute_end - start;
           elapsed[2] += stop - compute_end;
-          elapsed[3] += first_polls_ready;
+          elapsed[3] += first_pending == opts->window;
         }
         /* Check visibility before any barrier can supply completion. */
         for (int j = 0; j < opts->window; ++j) {
@@ -424,7 +429,7 @@ bool run_workload(options *opts) {
           *r = ISSUE(ulong_atomic_swap, d, 7, pe);
           break;
         case CSWAP:
-          *r = ISSUE(ulong_atomic_compare_swap, d, 0, 7, pe);
+          *r = ISSUE(ulong_atomic_compare_swap, d, round, round + 1, pe);
           break;
         case AND:
           ISSUE(ulong_atomic_and, d, 3, pe);
@@ -558,13 +563,39 @@ bool run_workload(options *opts) {
         complete(ctx, opts->contexts);
       if (round >= (uint64_t)opts->warmups)
         *elapsed += duration;
+      /* All contexts have been drained locally. Wait for remote PUTs and
+         for GET readers to release this round's source before refilling. */
+      if (overlap)
+        continue;
+      if (rma)
+        shmem_barrier_all();
+      if (rma && dest) {
+        for (size_t slot = 0; slot < slots; ++slot) {
+          int origin = slot / window;
+          int j = slot % window;
+          bool updated = get ? origin == me : target(opts, origin, j, npes) == me;
+          int source_pe = get ? peers[j] : origin;
+          unsigned char *d = (unsigned char *)(dest + slot * span);
+          for (size_t k = 0; k < span * sizeof(*dest); ++k) {
+            bool active = strided ? (k / sizeof(*dest)) % opts->stride <
+                                        (size_t)opts->block_size : k < bytes;
+            unsigned char expected = updated && active ? payload(source_pe, slot, k, round) : 0;
+            if (d[k] != expected)
+              fail("RMA payload check failed");
+          }
+#ifdef USE_15
+          if (signals && shmem_signal_fetch(signals + slot) != (updated ? round + 1 : 0))
+            fail("signal count check failed");
+#endif
+        }
+        continue;
+      }
       for (int j = 0; j < opts->window; ++j) {
         if (op == G) {
           unsigned char *data = (unsigned char *)(returns + j);
           size_t slot = (size_t)me * window + j;
           for (size_t k = 0; k < sizeof(*returns); ++k)
-            if (data[k] != payload(peers[j], slot, k,
-                                  opts->warmups && round >= (uint64_t)opts->warmups))
+            if (data[k] != payload(peers[j], slot, k, round))
               fail("scalar get payload check failed");
         } else if (fetched && returns[j] != (atomic ? atomic_value(op, round) : 7))
           fail("fetched operand check failed");
@@ -596,7 +627,7 @@ bool run_workload(options *opts) {
       }
     }
     shmem_barrier_all();
-    for (int origin = 0; dest && origin < npes; ++origin) {
+    for (int origin = 0; (atomic || overlap) && origin < npes; ++origin) {
       for (int j = 0; j < opts->window; ++j) {
         size_t slot = (size_t)origin * (size_t)opts->window + (size_t)j;
         bool touched = target(opts, origin, j, npes) == me;
@@ -610,22 +641,13 @@ bool run_workload(options *opts) {
           if (dest[slot * span] != expected)
             fail("final atomic operand check failed");
         } else {
-          bool updated = get ? origin == me : touched;
-          if (overlap)
-            updated = origin == 0 && me == 1;
-          int source_pe = get ? peers[j] : origin;
-          uint64_t epoch = overlap ? rounds - 1 : opts->warmups != 0;
+          bool updated = origin == 0 && me == 1;
           unsigned char *d = (unsigned char *)(dest + slot * span);
-          for (size_t k = 0; k < span * sizeof(*dest); ++k) {
-            bool active = strided ? (k / sizeof(*dest)) % opts->stride <
-                                        (size_t)opts->block_size : k < bytes;
-            unsigned char expected = updated && active ? payload(source_pe, slot, k, epoch) : 0;
-            if (d[k] != expected)
-              fail("RMA payload check failed");
-          }
+          for (size_t k = updated ? bytes : 0; k < span * sizeof(*dest); ++k)
+            if (d[k])
+              fail("unexpected notification payload");
 #ifdef USE_15
-          if ((op == SIGNAL || op == SIGNAL_NBI || overlap) &&
-              shmem_signal_fetch(signals + slot) != (updated ? rounds : 0))
+          if (!updated && shmem_signal_fetch(signals + slot) != 0)
             fail("signal count check failed");
 #endif
         }

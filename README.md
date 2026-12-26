@@ -217,7 +217,7 @@ latency. For RMA with a bandwidth default, explicitly select a checked mode.
 
 | Operations (omit `shmem_` prefix below) | Controls |
 | --- | --- |
-| `atomic_{add,inc,set,fetch,fetch_add,swap,compare_swap,and,or,xor}`, `atomic_fetch_nbi` (1.5+) | `--target peer` (next PE), `self`, or deterministic `random` uses distinct origin slots. `contended` is ADD only: all PEs update one counter on PE 0. |
+| `atomic_{add,inc,set,fetch,fetch_add,swap,compare_swap,and,or,xor}`, `atomic_fetch_nbi` (1.5+) | `--target peer` (next PE), `self`, or deterministic `random` uses distinct origin slots. Checked compare-and-swap measures successful comparisons, including after warmup. `contended` is ADD only: all PEs update one counter on PE 0. |
 | `p`, `g`, `putmem[_nbi]`, `getmem[_nbi]`, `iput`, `iget`, `ibput` and `ibget` (last two 1.6) | Same uncontended targets. Strided sizes must contain whole `unsigned long` blocks. `--block-size` is 1 for `iput` and `iget`, and 1 through `--stride` elements for `ibput` and `ibget` (default 1). |
 | `test`, `wait_until`, and 1.5+ `_{all,any,some}[_vector]` variants | `--ready 0` selects not-ready tests; waits require ready inputs. Array sizes must contain whole `unsigned long` elements. `--mask 0..100` excludes a percentage of the array prefix; `any` and `some` waits require an unmasked element. |
 | 1.5+ `putmem_signal[_nbi]`, `signal_fetch`, `signal_wait_until`, `putmem_signal_nbi_overlap` | Overlap requires two PEs and `--target peer`. PE 1 computes for `--compute-us N`, polls all slots with one 5-second timeout per window after computation, then checks the payloads before a barrier. |

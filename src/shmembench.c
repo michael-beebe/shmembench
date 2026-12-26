@@ -320,9 +320,8 @@ void check_strided_range(const options *opts, int npes, size_t width) {
 #endif
   /* Bandwidth uses int bytes. RMA and byte collectives also used signed
      element counts; reject overflowing requests even for a fixed stride. */
-  if (opts->stride <= 0 || size > INT_MAX / npes ||
-      ((npes == 1 || width == 1) && elements * npes > INT_MAX / (size_t)opts->stride) ||
-      (width == 1 && elements * npes > INT_MAX / stride) ||
+  if ((npes == 1 && opts->stride <= 0) || size > INT_MAX / npes ||
+      ((npes == 1 || width == 1) && elements * npes > INT_MAX / stride) ||
       (stride && (size_t)size * npes > SIZE_MAX / stride)) {
     fprintf(stderr, "PE %d: strided size overflow for %s\n", shmem_my_pe(),
             opts->bench);

@@ -39,8 +39,8 @@ run() {
         if (f[fields[i]] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
       if (f["total_us"]+0 <= 0 || f["first_poll_ready_windows"]+0 > f["ntimes"]+0 ||
           f["compute_us"]+0 < f["requested_compute_us"]-0.001) exit 1
-      delta = f["compute_us"] + f["poll_us"] - f["total_us"]
-      if (delta*delta > 1e-12 * f["total_us"] * f["total_us"]) exit 1
+      ratio = (f["compute_us"] + f["poll_us"]) / f["total_us"]
+      if (ratio < 1-1.01e-8 || ratio > 1+1.01e-8) exit 1
     }' <<<"$output"
   fi
   test "$(echo "$output" | grep -c '^RESULT .* check=pass$')" = "$expected"
@@ -52,17 +52,24 @@ run() {
     *" --bench shmem_test"*|*" --bench shmem_wait_until"*|*" --bench shmem_signal_"*) observation=1 ;;
   esac
   echo "$output" | awk -v observation="$observation" '/^RESULT / {
-    us=ops=bw=0
+    us=ops=bytes=0
+    bw=-1
     for (i=1; i<=NF; i++) {
       split($i, a, "=")
-      if (a[1]=="us" || a[1]=="ops_per_s" || a[1]=="MiB_per_s") {
+      if (a[1]=="us" || a[1]=="ops_per_s" || a[1]=="MiB_per_s" || a[1]=="bytes") {
         if (a[2] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
-        if (a[1]=="us") us=a[2]+0 > 0
-        if (a[1]=="ops_per_s") ops=a[2]+0 > 0
-        if (a[1]=="MiB_per_s") bw=observation ? a[2]+0 == 0 : a[2]+0 > 0
+        if (a[1]=="us") us=a[2]+0
+        if (a[1]=="ops_per_s") ops=a[2]+0
+        if (a[1]=="MiB_per_s") bw=a[2]+0
+        if (a[1]=="bytes") bytes=a[2]+0
       }
     }
-    if (!us || !ops || !bw) exit 1
+    if (us <= 0 || ops <= 0 || bytes <= 0) exit 1
+    # Each %.9g field can round by 5e-9 relative to the exact value.
+    rate = us * ops / 1e6
+    volume = bw * 1048576 / (bytes * ops)
+    if (rate < 1-1.01e-8 || rate > 1+1.01e-8) exit 1
+    if (observation ? bw != 0 : (volume < 1-1.01e-8 || volume > 1+1.01e-8)) exit 1
   }'
 }
 
@@ -142,6 +149,7 @@ for bench in shmem_p shmem_g shmem_test shmem_wait_until shmem_iput shmem_iget; 
   run --bench "$bench" --benchtype quiet --stride 3
 done
 run --bench shmem_test --benchtype issue --ready 0
+run --bench shmem_iput --benchtype window --stride 252
 
 if [ "$version" -ge 15 ]; then
   for bench in shmem_atomic_fetch_nbi shmem_putmem_signal shmem_putmem_signal_nbi \
@@ -191,6 +199,9 @@ for bench in shmem_iput shmem_iget; do
   reject 'strided size overflow' --bench "$bench" --min 8 --max 16 --stride 1073741825
 done
 if [ "$version" -ge 15 ]; then
-  reject 'strided size overflow' --bench shmem_alltoallsmem --min 8 --max 8 --stride 268435457
+  output=$("${launcher[@]}" "$benchmark" --bench shmem_alltoallsmem \
+    --min 8 --max 8 --stride 268435457 --ntimes 2 --warmup 0)
+  grep -Eq '^ *8 +[0-9]' <<<"$output"
+  reject 'strided size overflow' --bench shmem_alltoallsmem --min 107374183 --max 107374183
 fi
 echo "Workload controls passed (OpenSHMEM $version)."
