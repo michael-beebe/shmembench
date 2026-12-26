@@ -121,6 +121,9 @@ bool run_benchmark(options *opts) {
     if (!opts->workload_controls &&
         strcmp(opts->bench, benchmark_table[i].benchmark) == 0 &&
         strcmp(opts->benchtype, benchmark_table[i].benchtype) == 0) {
+      if (benchmark_table[i].func_no_size != bench_shmem_barrier_all_latency &&
+          !check_if_atleast_2_pes())
+        return false;
       if (benchmark_table[i].uses_stride) {
         benchmark_table[i].func_with_stride(opts);
       } else if (benchmark_table[i].func != NULL) {

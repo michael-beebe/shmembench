@@ -270,9 +270,7 @@ bool run_workload(options *opts) {
 
   shmem_ctx_t *contexts = NULL;
   if (opts->contexts) {
-    contexts = malloc(product((size_t)opts->contexts, sizeof(*contexts)));
-    if (!contexts)
-      fail("context handle allocation failed");
+    contexts = scratch(opts->contexts, sizeof(*contexts));
     double *creation = checked_symmetric_alloc(sizeof(*creation));
     shmem_barrier_all();
     double start = mysecond();
@@ -315,7 +313,8 @@ bool run_workload(options *opts) {
       span = offset + (size_t)opts->block_size;
     }
     size_t window = opts->window;
-    size_t slots = observation ? window : product((size_t)npes, window);
+    size_t slots = contended ? 1 : product(observation ? 1 : (size_t)npes, window);
+    size_t first_slot = observation || contended ? 0 : (size_t)me * window;
     size_t words = product(slots, span);
     size_t allocation = product(words, sizeof(unsigned long));
     bool rma = op >= PUT && op <= SIGNAL_OVERLAP;
@@ -340,18 +339,19 @@ bool run_workload(options *opts) {
     if (op >= TEST) {
       bool all = op == TEST_ALL || op == TEST_ALL_VECTOR ||
                  op == WAIT_ALL || op == WAIT_ALL_VECTOR;
-      for (size_t slot = 0; slot < window; ++slot)
-        for (size_t j = 0; j < span; ++j)
-          source[slot * span + j] = all && j < excluded ? 0 : 7;
+      for (size_t j = 0; j < span; ++j) {
+        unsigned long value = values ? 7 + 2 * j : 7;
+        if (values) values[j] = value + !opts->ready;
+        for (size_t slot = 0; slot < window; ++slot)
+          source[slot * span + j] = all && j < excluded ? 0 : value;
+      }
     }
     if (counter || (rma && dest))
       memset(dest, 0, allocation);
     for (size_t j = 0; signals && j < slots; ++j)
       signals[j] = signal_observation ? ready_signal : 0;
-    for (size_t j = 0; status && j < span; ++j) {
+    for (size_t j = 0; status && j < span; ++j)
       status[j] = j < excluded;
-      if (values) values[j] = opts->ready ? 7 : 8;
-    }
     for (int j = 0; peers && j < opts->window; ++j)
       peers[j] = target(opts, me, j, npes);
     memset(elapsed, 0, timing_bytes);
@@ -408,11 +408,9 @@ bool run_workload(options *opts) {
       }
 #endif
       for (int j = 0; j < opts->window; ++j) {
-        size_t slot = observation ? (size_t)j : (size_t)me * window + j;
+        size_t slot = contended ? 0 : first_slot + j;
         unsigned long *s = source ? source + slot * span : NULL;
         unsigned long *d = dest ? dest + slot * span : NULL;
-        if (contended)
-          d = dest;
         unsigned long *r = returns ? returns + j : NULL;
 #ifdef USE_15
         size_t *ix = indices ? indices + (size_t)j * span : NULL;
@@ -590,7 +588,7 @@ bool run_workload(options *opts) {
           if (fetch)
             expected = scalar_payload(me, slot, round);
           else if (contended)
-            expected = me == 0 && slot == 0 ? result * slots : 0;
+            expected = me == 0 ? result * npes * window : 0;
           else if (target(opts, slot / window, slot % window, npes) == me)
             expected = result;
           if (dest[slot] != expected)
@@ -639,8 +637,9 @@ bool run_workload(options *opts) {
           fail("any result check failed");
         if (some) {
           size_t count = observed[j];
-          if (count > eligible || ((!opts->ready || !eligible) && count) ||
-              (opts->ready && eligible && !count))
+          /* A wait can return after one match. Tests see a stable set. */
+          if (waiting ? (!count || count > eligible)
+                      : count != (opts->ready ? eligible : 0))
             fail("some count check failed");
           for (size_t k = 0; k < count; ++k) {
             size_t index = indices[(size_t)j * span + k];

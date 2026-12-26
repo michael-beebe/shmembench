@@ -193,6 +193,7 @@ if [ "$version" -ge 15 ]; then
     done
   done
   run --bench shmem_test_any --benchtype issue --ready 0
+  run --bench shmem_test_some_vector --benchtype issue --ready 0 --mask 50
   run --bench shmem_test_any --benchtype issue --mask 100
   reject 'typed workloads require' --bench shmem_test_all --benchtype issue --min 1 --max 1
   run --bench shmem_test_all --benchtype issue --ready 0 --mask 100

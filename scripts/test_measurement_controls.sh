@@ -34,6 +34,15 @@ awk '/^Avg Time per Barrier \(us\): / { avg = $NF }
                   total ~ /^[0-9]+\.[0-9]+$/ && total+0 > 0) }' "$output"
 if [ "$one_pe" = 1 ]; then
   grep -Eq 'Number of PEs: +1$' "$output"
+  for bench in shmem_iput shmem_atomic_add; do
+    status=0
+    "$@" "$benchmark" --bench "$bench" > "$output" 2>&1 || status=$?
+    if [ "$status" != 1 ] || ! grep -q 'at least 2 PEs' "$output" ||
+       grep -Eq '^(RESULT|NOTIFY_RESULT|Avg Time per |Message Size)' "$output"; then
+      cat "$output" >&2
+      exit 1
+    fi
+  done
   exit 0
 fi
 
@@ -66,7 +75,10 @@ for option in warmup warmups ntimes; do
       cat "$output" >&2
       exit 1
     fi
-    grep -q "Invalid --$option count:" "$output"
+    if ! grep -q "Invalid --$option count:" "$output"; then
+      cat "$output" >&2
+      exit 1
+    fi
     if grep -q 'Avg Time per Barrier' "$output"; then
       echo "Invalid count produced a benchmark result" >&2
       exit 1
