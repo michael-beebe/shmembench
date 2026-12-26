@@ -337,9 +337,13 @@ bool run_workload(options *opts) {
     size_t eligible = span - excluded;
     if (waiting && (any || some) && !eligible)
       fail("wait any/some requires a nonempty eligible set");
-    if (op >= TEST)
-      for (size_t j = 0; j < words; ++j)
-        source[j] = 7;
+    if (op >= TEST) {
+      bool all = op == TEST_ALL || op == TEST_ALL_VECTOR ||
+                 op == WAIT_ALL || op == WAIT_ALL_VECTOR;
+      for (size_t slot = 0; slot < window; ++slot)
+        for (size_t j = 0; j < span; ++j)
+          source[slot * span + j] = all && j < excluded ? 0 : 7;
+    }
     if (counter || (rma && dest))
       memset(dest, 0, allocation);
     for (size_t j = 0; signals && j < slots; ++j)
@@ -659,7 +663,7 @@ bool run_workload(options *opts) {
         for (size_t k = updated ? bytes : 0; k < span * sizeof(*dest); ++k)
           if (d[k])
             fail("unexpected notification payload");
-        if (!updated && shmem_signal_fetch(signals + slot) != 0)
+        if (shmem_signal_fetch(signals + slot) != (updated ? rounds : 0))
           fail("signal count check failed");
       }
     }

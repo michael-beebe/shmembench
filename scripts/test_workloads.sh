@@ -21,12 +21,17 @@ run() {
   echo "CHECK $*"
   local args=(--ntimes 2 --warmup 1 --window 3 --min 32 --max 32 "$@")
   local i routine mode window ntimes bytes compute_us=0 target=peer mask=0 ready=1
+  local contexts=0 stride=10 block=1 warmup
   for ((i=0; i<${#args[@]}; i+=2)); do
     case ${args[i]} in
       --bench) routine=${args[i+1]} ;;
       --benchtype) mode=${args[i+1]} ;;
       --window) window=${args[i+1]} ;;
       --ntimes) ntimes=${args[i+1]} ;;
+      --warmup) warmup=${args[i+1]} ;;
+      --contexts) contexts=${args[i+1]} ;;
+      --stride) stride=${args[i+1]} ;;
+      --block-size) block=${args[i+1]} ;;
       --compute-us) compute_us=${args[i+1]} ;;
       --target) target=${args[i+1]} ;;
       --mask) mask=${args[i+1]} ;;
@@ -47,6 +52,7 @@ run() {
     shmem_test*|shmem_wait_until*|shmem_signal_*) target=local ;;
   esac
   awk -v bench="$routine" -v mode="$mode" -v window="$window" \
+      -v warmup="$warmup" -v contexts="$contexts" -v stride="$stride" -v block="$block" \
       -v ntimes="$ntimes" -v bytes="$bytes" -v target="$target" -v mask="$mask" -v ready="$ready" \
       -v compute_us="$compute_us" '
     function check_numbers(names, fields, i) {
@@ -61,7 +67,9 @@ run() {
         split($i, a, "=")
         f[a[1]]=a[2]
       }
-      if (f["bench"] != bench || f["window"] != window || f["ntimes"] != ntimes ||
+      check_numbers("warmup contexts")
+      if (f["warmup"] != warmup || f["contexts"] != contexts ||
+          f["bench"] != bench || f["window"] != window || f["ntimes"] != ntimes ||
           f["bytes"] != bytes || $NF != "check=pass" || f["pe"] !~ /^[01]$/ ||
           ++seen[f["pe"]] != 1) exit 1
     }
@@ -75,7 +83,8 @@ run() {
     }
     /^RESULT / {
       if (f["mode"] != mode || (bench == "shmem_putmem_signal_nbi_overlap" && f["pe"] == 1)) exit 1
-      check_numbers("us ops_per_s MiB_per_s mask ready")
+      check_numbers("us ops_per_s MiB_per_s mask ready stride block")
+      if (f["stride"] != stride || f["block"] != block) exit 1
       if (f["target"] != target || f["mask"] != mask || f["ready"] != ready) exit 1
       if (f["us"]+0 <= 0 || f["ops_per_s"]+0 <= 0) exit 1
       # Each %.9g field can round by 5e-9 relative to the exact value.
