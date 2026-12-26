@@ -5,6 +5,7 @@
 */
 
 #include "shmem_alltoalls.h"
+#include <stdint.h>
 
 /**
   @brief Run the bandwidth benchmark for shmem_alltoalls
@@ -21,7 +22,14 @@ void bench_shmem_alltoalls_bw(options * opts) {
   double *times, *bandwidths;
   int num_sizes = 0;
 
-  check_strided_range(opts, shmem_n_pes(), sizeof(long));
+#if defined(USE_14)
+  typedef uint64_t element_t;
+  const char *type_name = "uint64_t";
+#else
+  typedef long element_t;
+  const char *type_name = "long";
+#endif
+  check_strided_range(opts, shmem_n_pes(), sizeof(element_t));
   setup_bench(opts->min_msg_size, opts->max_msg_size, &num_sizes, &msg_sizes, &times,
               &bandwidths);
 
@@ -40,12 +48,11 @@ void bench_shmem_alltoalls_bw(options * opts) {
 
   /* Run the benchmark */
   for (int i = 0, size = opts->min_msg_size; size <= opts->max_msg_size; size *= 2, i++) {
-    /* Validate the message size for the long datatype */
-    int valid_size = validate_typed_size(size, sizeof(long), "long");
+    int valid_size = validate_typed_size(size, sizeof(element_t), type_name);
     msg_sizes[i] = valid_size;
 
     /* Calculate the number of elements based on the validated size */
-    int elem_count = calculate_elem_count(valid_size, sizeof(long));
+    int elem_count = calculate_elem_count(valid_size, sizeof(element_t));
 
     /* Allocate memory for source and destination arrays */
 #if defined(USE_14)
@@ -54,12 +61,12 @@ void bench_shmem_alltoalls_bw(options * opts) {
     size_t source_stride = DEFAULT_STRIDE, dest_stride = DEFAULT_STRIDE;
 #endif
     size_t bytes = (size_t)valid_size * npes;
-    long *source = checked_symmetric_alloc(bytes * source_stride);
-    long *dest = checked_symmetric_alloc(bytes * dest_stride);
+    element_t *source = checked_symmetric_alloc(bytes * source_stride);
+    element_t *dest = checked_symmetric_alloc(bytes * dest_stride);
 
     /* Initialize the source buffer with data */
     for (int j = 0; j < elem_count * npes; j++) {
-      source[j * source_stride] = (long)mype + j;
+      source[j * source_stride] = (element_t)mype + j;
     }
 
     /* Initialize start and end time */

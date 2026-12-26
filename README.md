@@ -211,6 +211,7 @@ oshrun -np 2 build/bin/shmembench --bench shmem_atomic_add \
 Each sample issues `--window N` operations (default 1). `issue` stops timing
 before the final quiet, `quiet` includes a quiet per operation, and `window`
 includes one quiet per sample. Each quiet completes the selected context.
+Reported rates exclude operand initialization, validation and barriers.
 Ordinary atomic latency runs keep their aggregate output. Adding a workload
 control such as `--window 1` selects checked per-operation quiet for atomic
 latency. For RMA with a bandwidth default, explicitly select a checked mode.

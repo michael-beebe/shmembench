@@ -15,62 +15,71 @@ version=$1
 benchmark=$2
 shift 2
 launcher=("$@")
+word_bytes=$(( $(getconf LONG_BIT) / 8 ))
 
 run() {
   echo "CHECK $*"
-  if ! output=$("${launcher[@]}" "$benchmark" --ntimes 2 --warmup 1 \
-      --window 3 --min 32 --max 32 "$@" 2>&1); then
+  local args=(--ntimes 2 --warmup 1 --window 3 --min 32 --max 32 "$@")
+  local i routine mode window ntimes bytes
+  for ((i=0; i<${#args[@]}; i+=2)); do
+    case ${args[i]} in
+      --bench) routine=${args[i+1]} ;;
+      --benchtype) mode=${args[i+1]} ;;
+      --window) window=${args[i+1]} ;;
+      --ntimes) ntimes=${args[i+1]} ;;
+      --min) bytes=${args[i+1]} ;;
+    esac
+  done
+  if [ "$mode" = latency ]; then mode=quiet; fi
+  case $routine in
+    shmem_atomic_*|shmem_p|shmem_g|shmem_test|shmem_wait_until|shmem_signal_*) bytes=$word_bytes ;;
+  esac
+  if ! output=$("${launcher[@]}" "$benchmark" "${args[@]}" 2>&1); then
     echo "$output" >&2
     exit 1
   fi
-  echo "$output" | grep '^RESULT '
-  expected=2
-  if [[ " $* " == *" --bench shmem_putmem_signal_nbi_overlap "* ]]; then
-    expected=1
-    echo "$output" | grep '^NOTIFY_RESULT '
-    test "$(echo "$output" | grep -c '^NOTIFY_RESULT .* pe=1 .* check=pass$')" = 1
-    awk '/^NOTIFY_RESULT / {
+  local observation=0
+  case $routine in
+    shmem_test*|shmem_wait_until*|shmem_signal_*) observation=1 ;;
+  esac
+  awk -v bench="$routine" -v mode="$mode" -v window="$window" \
+      -v ntimes="$ntimes" -v bytes="$bytes" -v observation="$observation" '
+    function check_numbers(names, fields, i) {
+      split(names, fields)
+      for (i in fields)
+        if (f[fields[i]] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
+    }
+    /^(NOTIFY_)?RESULT / {
+      print
+      delete f
       for (i=2; i<=NF; i++) {
         split($i, a, "=")
         f[a[1]]=a[2]
       }
-      split("compute_us poll_us total_us first_poll_ready_windows", fields)
-      for (i in fields)
-        if (f[fields[i]] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
-      if (f["total_us"]+0 <= 0 || f["first_poll_ready_windows"]+0 > f["ntimes"]+0 ||
+      if (f["bench"] != bench || f["window"] != window || f["ntimes"] != ntimes ||
+          f["bytes"] != bytes || $NF != "check=pass" || f["pe"] !~ /^[01]$/ ||
+          ++seen[f["pe"]] != 1) exit 1
+    }
+    /^NOTIFY_RESULT / {
+      if (bench != "shmem_putmem_signal_nbi_overlap" || f["pe"] != 1) exit 1
+      check_numbers("compute_us poll_us total_us first_poll_ready_windows requested_compute_us")
+      if (f["total_us"]+0 <= 0 || f["first_poll_ready_windows"]+0 > ntimes ||
           f["compute_us"]+0 < f["requested_compute_us"]-0.001) exit 1
       ratio = (f["compute_us"] + f["poll_us"]) / f["total_us"]
       if (ratio < 1-1.01e-8 || ratio > 1+1.01e-8) exit 1
-    }' <<<"$output"
-  fi
-  test "$(echo "$output" | grep -c '^RESULT .* check=pass$')" = "$expected"
-  for ((pe=0; pe<expected; pe++)); do
-    test "$(echo "$output" | grep -c "^RESULT .* pe=$pe .* check=pass$")" = 1
-  done
-  local observation=0
-  case " $* " in
-    *" --bench shmem_test"*|*" --bench shmem_wait_until"*|*" --bench shmem_signal_"*) observation=1 ;;
-  esac
-  echo "$output" | awk -v observation="$observation" '/^RESULT / {
-    us=ops=bytes=0
-    bw=-1
-    for (i=1; i<=NF; i++) {
-      split($i, a, "=")
-      if (a[1]=="us" || a[1]=="ops_per_s" || a[1]=="MiB_per_s" || a[1]=="bytes") {
-        if (a[2] !~ /^[0-9]+([.][0-9]+)?([eE][-+]?[0-9]+)?$/) exit 1
-        if (a[1]=="us") us=a[2]+0
-        if (a[1]=="ops_per_s") ops=a[2]+0
-        if (a[1]=="MiB_per_s") bw=a[2]+0
-        if (a[1]=="bytes") bytes=a[2]+0
-      }
     }
-    if (us <= 0 || ops <= 0 || bytes <= 0) exit 1
-    # Each %.9g field can round by 5e-9 relative to the exact value.
-    rate = us * ops / 1e6
-    volume = bw * 1048576 / (bytes * ops)
-    if (rate < 1-1.01e-8 || rate > 1+1.01e-8) exit 1
-    if (observation ? bw != 0 : (volume < 1-1.01e-8 || volume > 1+1.01e-8)) exit 1
-  }'
+    /^RESULT / {
+      if (f["mode"] != mode || (bench == "shmem_putmem_signal_nbi_overlap" && f["pe"] == 1)) exit 1
+      check_numbers("us ops_per_s MiB_per_s")
+      if (f["us"]+0 <= 0 || f["ops_per_s"]+0 <= 0) exit 1
+      # Each %.9g field can round by 5e-9 relative to the exact value.
+      rate = f["us"] * f["ops_per_s"] / 1e6
+      volume = f["MiB_per_s"] * 1048576 / (bytes * f["ops_per_s"])
+      if (rate < 1-1.01e-8 || rate > 1+1.01e-8) exit 1
+      if (observation ? f["MiB_per_s"]+0 != 0 : (volume < 1-1.01e-8 || volume > 1+1.01e-8)) exit 1
+    }
+    END { if (!seen[0] || !seen[1]) exit 1 }
+  ' <<<"$output"
 }
 
 reject() {
@@ -177,12 +186,13 @@ else
   reject 'unsupported by selected' --bench shmem_test_all --benchtype issue
 fi
 if [ "$version" -ge 16 ]; then
-  run --bench shmem_ibput --benchtype window --stride 3 --block-size 2
-  run --bench shmem_ibget --benchtype window --stride 3 --block-size 2
+  run --bench shmem_ibput --benchtype window --min 48 --max 48 --stride 3 --block-size 2
+  run --bench shmem_ibget --benchtype window --min 48 --max 48 --stride 3 --block-size 2
 else
   reject 'unsupported by selected' --bench shmem_ibput --benchtype window
 fi
 reject 'unsupported checked workload' --bench missing
+reject '--block-size other than 1' --bench shmem_putmem --benchtype window --block-size 2
 reject 'Benchmark or benchtype not found' --bench shmem_atomic_add --benchtype bw
 reject 'unsupported checked workload' --bench shmem_barrier_all --benchtype window
 reject 'wait workloads require' --bench shmem_wait_until --ready 0

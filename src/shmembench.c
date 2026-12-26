@@ -315,7 +315,7 @@ void check_strided_range(const options *opts, int npes, size_t width) {
   size_t elements = size / width;
   size_t stride = npes == 1 ? opts->stride : DEFAULT_STRIDE;
 #ifdef USE_14
-  if (npes > 1 && width == sizeof(long))
+  if (npes > 1 && width == sizeof(uint64_t))
     stride = elements; /* shmem_alltoalls64 source stride */
 #endif
   /* Bandwidth uses int bytes. RMA and byte collectives also used signed

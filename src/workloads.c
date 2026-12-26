@@ -144,18 +144,6 @@ static int target(const options *opts, int origin, int slot, int npes) {
   return (int)((x ^ (x >> 13)) % (uint32_t)npes);
 }
 
-static unsigned long atomic_value(enum operation op, uint64_t rounds) {
-  if (op == ADD || op == INC || op == FETCH_ADD || op == CSWAP)
-    return (unsigned long)rounds;
-  if (op == FETCH || op == FETCH_NBI)
-    return 7;
-  if (op == AND)
-    return rounds ? 3 : 7;
-  if (op == XOR)
-    return rounds % 2 ? 7 : 0;
-  return rounds ? 7 : 0;
-}
-
 static void complete(shmem_ctx_t ctx, int explicit_contexts) {
   if (explicit_contexts)
     shmem_ctx_quiet(ctx);
@@ -221,6 +209,8 @@ bool run_workload(options *opts) {
 #endif
   int me = shmem_my_pe(), npes = shmem_n_pes();
   bool contended = !strcmp(opts->target, "contended");
+  bool counter = op == ADD || op == INC || op == FETCH_ADD || op == CSWAP;
+  bool reset_atomic = atomic && !counter;
   bool overlap = op == SIGNAL_OVERLAP;
   bool observation = op >= SIGNAL_FETCH;
   bool strided = op >= IPUT && op <= IBGET;
@@ -251,8 +241,8 @@ bool run_workload(options *opts) {
     fail("wait workloads require --ready 1");
   if (strided && opts->stride < opts->block_size)
     fail("stride must be at least block-size (nonoverlapping blocks)");
-  if ((op == IPUT || op == IGET) && opts->block_size != 1)
-    fail("iput/iget require --block-size 1");
+  if (opts->block_size != 1 && op != IBPUT && op != IBGET)
+    fail("--block-size other than 1 requires ibput or ibget");
   if (opts->mask && op < TEST_ALL)
     fail("--mask requires an array observation");
   if (!opts->ready && op < TEST)
@@ -339,10 +329,7 @@ bool run_workload(options *opts) {
     if (op >= TEST)
       for (size_t j = 0; j < words; ++j)
         source[j] = 7;
-    if (atomic)
-      for (size_t j = 0; j < words; ++j)
-        dest[j] = atomic_value(op, 0);
-    if (rma && dest)
+    if (counter || (rma && dest))
       memset(dest, 0, allocation);
     for (size_t j = 0; signals && j < slots; ++j)
       signals[j] = observation ? 7 : 0;
@@ -354,11 +341,18 @@ bool run_workload(options *opts) {
       peers[j] = target(opts, me, j, npes);
     memset(elapsed, 0, timing_bytes);
     for (uint64_t round = 0; round < rounds; ++round) {
+      /* Keep low bits 101 so each bitwise operation changes the operand. */
+      unsigned long input = reset_atomic ? ((unsigned long)round << 3) | 5 : round;
+      if (reset_atomic) {
+        for (size_t slot = 0; slot < slots; ++slot)
+          dest[slot] = input;
+        if (returns)
+          memset(returns, 0, window * sizeof(*returns));
+      }
       if (rma && (!overlap || !me))
         fill_payload(source, overlap ? window : slots, span, me, round);
-      /* Publish GET sources and finish checking the previous PUT targets
-         before any PE starts writing the next window. */
-      if (rma || !round || round == (uint64_t)opts->warmups)
+      /* Publish fresh operands and sources before any PE starts its window. */
+      if (reset_atomic || rma || !round || round == (uint64_t)opts->warmups)
         shmem_barrier_all();
       shmem_ctx_t ctx = opts->contexts
                             ? contexts[round % (uint64_t)opts->contexts]
@@ -417,7 +411,7 @@ bool run_workload(options *opts) {
           ISSUE(ulong_atomic_inc, d, pe);
           break;
         case SET:
-          ISSUE(ulong_atomic_set, d, 7, pe);
+          ISSUE(ulong_atomic_set, d, input + 1, pe);
           break;
         case FETCH:
           *r = ISSUE(ulong_atomic_fetch, d, pe);
@@ -426,16 +420,16 @@ bool run_workload(options *opts) {
           *r = ISSUE(ulong_atomic_fetch_add, d, 1, pe);
           break;
         case SWAP:
-          *r = ISSUE(ulong_atomic_swap, d, 7, pe);
+          *r = ISSUE(ulong_atomic_swap, d, input + 1, pe);
           break;
         case CSWAP:
           *r = ISSUE(ulong_atomic_compare_swap, d, round, round + 1, pe);
           break;
         case AND:
-          ISSUE(ulong_atomic_and, d, 3, pe);
+          ISSUE(ulong_atomic_and, d, ~4UL, pe);
           break;
         case OR:
-          ISSUE(ulong_atomic_or, d, 7, pe);
+          ISSUE(ulong_atomic_or, d, 2, pe);
           break;
         case XOR:
           ISSUE(ulong_atomic_xor, d, 7, pe);
@@ -563,12 +557,23 @@ bool run_workload(options *opts) {
         complete(ctx, opts->contexts);
       if (round >= (uint64_t)opts->warmups)
         *elapsed += duration;
-      /* All contexts have been drained locally. Wait for remote PUTs and
-         for GET readers to release this round's source before refilling. */
       if (overlap)
         continue;
-      if (rma)
+      /* All issuers must drain their contexts before targets check or reset. */
+      if (rma || reset_atomic)
         shmem_barrier_all();
+      if (reset_atomic) {
+        unsigned long result = input;
+        if (op == SET || op == SWAP) result = input + 1;
+        if (op == AND) result = input & ~4UL;
+        if (op == OR) result = input | 2;
+        if (op == XOR) result = input ^ 7;
+        for (size_t slot = 0; slot < slots; ++slot) {
+          bool touched = target(opts, slot / window, slot % window, npes) == me;
+          if (dest[slot] != (touched ? result : input))
+            fail("atomic operand check failed");
+        }
+      }
       if (rma && dest) {
         for (size_t slot = 0; slot < slots; ++slot) {
           int origin = slot / window;
@@ -597,7 +602,7 @@ bool run_workload(options *opts) {
           for (size_t k = 0; k < sizeof(*returns); ++k)
             if (data[k] != payload(peers[j], slot, k, round))
               fail("scalar get payload check failed");
-        } else if (fetched && returns[j] != (atomic ? atomic_value(op, round) : 7))
+        } else if (fetched && returns[j] != (atomic ? input : 7))
           fail("fetched operand check failed");
         if (op == TEST && observed[j] != (size_t)opts->ready)
           fail("scalar test result check failed");
@@ -627,12 +632,12 @@ bool run_workload(options *opts) {
       }
     }
     shmem_barrier_all();
-    for (int origin = 0; (atomic || overlap) && origin < npes; ++origin) {
+    for (int origin = 0; (counter || overlap) && origin < npes; ++origin) {
       for (int j = 0; j < opts->window; ++j) {
         size_t slot = (size_t)origin * (size_t)opts->window + (size_t)j;
         bool touched = target(opts, origin, j, npes) == me;
-        if (atomic) {
-          unsigned long expected = atomic_value(op, touched ? rounds : 0);
+        if (counter) {
+          unsigned long expected = touched ? rounds : 0;
           if (contended)
             expected = me == 0 && slot == 0
                            ? (unsigned long)rounds * (unsigned long)npes *
