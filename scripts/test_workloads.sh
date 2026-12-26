@@ -36,7 +36,8 @@ run() {
   done
   if [ "$mode" = latency ]; then mode=quiet; fi
   case $routine in
-    shmem_atomic_*|shmem_p|shmem_g|shmem_test|shmem_wait_until|shmem_signal_*) bytes=$word_bytes ;;
+    shmem_signal_fetch|shmem_signal_wait_until) bytes=8 ;;
+    shmem_atomic_*|shmem_p|shmem_g|shmem_test|shmem_wait_until) bytes=$word_bytes ;;
   esac
   if ! output=$("${launcher[@]}" "$benchmark" "${args[@]}" 2>&1); then
     echo "$output" >&2

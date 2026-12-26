@@ -222,12 +222,14 @@ bool run_workload(options *opts) {
   bool reset_atomic = atomic && !counter;
   bool overlap = op == SIGNAL_OVERLAP;
   bool observation = op >= SIGNAL_FETCH;
+  bool signal_observation = op == SIGNAL_FETCH || op == SIGNAL_WAIT;
+  const uint64_t ready_signal = (UINT64_C(1) << 32) | 7;
   bool strided = op >= IPUT && op <= IBGET;
-  bool scalar = atomic || op == P || op == G || op == SIGNAL_FETCH ||
-                op == SIGNAL_WAIT || op == TEST || op == WAIT;
+  bool scalar = atomic || op == P || op == G || signal_observation ||
+                op == TEST || op == WAIT;
+  size_t scalar_bytes = signal_observation ? sizeof(uint64_t) : sizeof(unsigned long);
   bool get = op == GET || op == GET_NBI || op == G || op == IGET || op == IBGET;
-  bool fetched = fetch || op == FETCH_ADD || op == SWAP || op == CSWAP ||
-                 op == G || op == SIGNAL_FETCH || op == SIGNAL_WAIT;
+  bool fetched = fetch || op == FETCH_ADD || op == SWAP || op == CSWAP || op == G;
   bool waiting = op == WAIT || op == SIGNAL_WAIT || op == WAIT_ALL ||
                  op == WAIT_ANY || op == WAIT_SOME || op >= WAIT_ALL_VECTOR;
   bool any = op == TEST_ANY || op == WAIT_ANY || op == TEST_ANY_VECTOR ||
@@ -295,10 +297,8 @@ bool run_workload(options *opts) {
     shmem_free(creation);
   }
 
-  for (size_t bytes = scalar ? sizeof(unsigned long)
-                             : (size_t)opts->min_msg_size;
-       bytes <=
-       (scalar ? sizeof(unsigned long) : (size_t)opts->max_msg_size);) {
+  for (size_t bytes = scalar ? scalar_bytes : (size_t)opts->min_msg_size;
+       bytes <= (scalar ? scalar_bytes : (size_t)opts->max_msg_size);) {
     size_t elements = bytes / sizeof(unsigned long);
     bool typed = strided || op >= TEST_ALL;
     if (typed && (!elements || bytes % sizeof(unsigned long)))
@@ -324,6 +324,7 @@ bool run_workload(options *opts) {
     unsigned long *dest = !observation && op != G ? checked_symmetric_alloc(allocation) : NULL;
     unsigned long *returns = fetched ? checked_symmetric_alloc(product(window, sizeof(*returns))) : NULL;
     uint64_t *signals = signal ? checked_symmetric_alloc(product(slots, sizeof(*signals))) : NULL;
+    uint64_t *signal_results = signal_observation ? scratch(window, sizeof(*signal_results)) : NULL;
     size_t timing_bytes = (overlap ? 4 : 1) * sizeof(double);
     double *elapsed = checked_symmetric_alloc(timing_bytes);
     size_t *indices = some ? scratch(words, sizeof(*indices)) : NULL;
@@ -342,7 +343,7 @@ bool run_workload(options *opts) {
     if (counter || (rma && dest))
       memset(dest, 0, allocation);
     for (size_t j = 0; signals && j < slots; ++j)
-      signals[j] = observation ? 7 : 0;
+      signals[j] = signal_observation ? ready_signal : 0;
     for (size_t j = 0; status && j < span; ++j) {
       status[j] = j < excluded;
       if (values) values[j] = opts->ready ? 7 : 8;
@@ -489,11 +490,12 @@ bool run_workload(options *opts) {
                 SHMEM_SIGNAL_ADD, pe);
           break;
         case SIGNAL_FETCH:
-          *r = shmem_signal_fetch(signals + slot);
+          signal_results[j] = shmem_signal_fetch(signals + slot);
           break;
 #ifndef NO_SHMEM_SIGNAL_WAIT_UNTIL
         case SIGNAL_WAIT:
-          *r = shmem_signal_wait_until(signals + slot, SHMEM_CMP_EQ, 7);
+          signal_results[j] = shmem_signal_wait_until(signals + slot, SHMEM_CMP_EQ,
+                                                      ready_signal);
           break;
 #endif
         case TEST_ALL:
@@ -617,8 +619,10 @@ bool run_workload(options *opts) {
           size_t slot = (size_t)me * window + j;
           if (returns[j] != scalar_payload(peers[j], slot, round))
             fail(fetch ? "fetched operand check failed" : "scalar get payload check failed");
-        } else if (fetched && returns[j] != (atomic ? input : 7))
+        } else if (fetched && returns[j] != input)
           fail("fetched operand check failed");
+        if (signal_observation && signal_results[j] != ready_signal)
+          fail("signal result check failed");
         if (op == TEST && observed[j] != (size_t)opts->ready)
           fail("scalar test result check failed");
         if (op == TEST_ALL || op == TEST_ALL_VECTOR) {
@@ -703,6 +707,7 @@ bool run_workload(options *opts) {
     if (returns) shmem_free(returns);
     if (dest) shmem_free(dest);
     if (source) shmem_free(source);
+    free(signal_results);
     free(values);
     free(status);
     free(peers);
