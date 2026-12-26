@@ -30,6 +30,17 @@ TARGET = $(BIN_DIR)/shmembench
 
 all: $(TARGET)
 
+.PHONY: cuda hip
+cuda: GPUCC = nvcc
+cuda: DEVICE_FLAGS = -rdc=true
+hip: GPUCC = hipcc
+hip: DEVICE_FLAGS = -fgpu-rdc -x hip
+hip: END_LANGUAGE = -x none
+cuda hip: $(SRC_DIR)/gpu.cu
+	@mkdir -p $(BIN_DIR)
+	$(GPUCC) -std=c++17 -O2 $(DEVICE_FLAGS) $(GPUFLAGS) $< $(END_LANGUAGE) \
+	    -o $(BIN_DIR)/shmembench-$@ $(LDFLAGS)
+
 # Rule for compiling any source file
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(@D)
