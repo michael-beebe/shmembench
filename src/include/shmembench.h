@@ -86,16 +86,9 @@ double calculate_bibw(int size, double time);
  */
 double calculate_latency(double time);
 
-/**
-  @brief Display benchmark results
-  @param times Time array for benchmark timings
-  @param msg_size Message size array
-  @param results BW/Latency array
-  @param benchtype Type of benchmark ("bw", "bibw", or "latency")
-  @param num_sizes Number of rows in the table
- */
-void display_results(double *times, int *msg_size, double *results,
-                     const char *benchtype, int num_sizes);
+/* All PEs call after completing and freeing the current size's buffers. */
+void display_result(int index, int num_sizes, int size, double time,
+                    double result, const char *benchtype);
 
 /**
   @brief Display results for atomic latency benchmarks
