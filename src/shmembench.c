@@ -135,6 +135,8 @@ void run_benchmark(options * opts) {
   if (shmem_my_pe() == 0) {
     fprintf(stderr, "Error: Benchmark or benchtype not found.\n");
   }
+  /* All PEs rejected the same request. Let PE 0 report it before exit. */
+  shmem_barrier_all();
   shmem_global_exit(EXIT_FAILURE);
 }
 
