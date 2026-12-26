@@ -8,6 +8,7 @@ def check(output, bench, size, window):
     signal = bench == "shmemg_putmem_signal"
     origins = range(1 if signal else 2)
     samples = {pe: {} for pe in origins}
+    clocks = {}
     results = {}
     for line in output.splitlines():
         if "GPU_SAMPLE" not in line and "GPU_RESULT" not in line:
@@ -30,6 +31,8 @@ def check(output, bench, size, window):
         issue = 0 if signal else int(row.pop("issue_ticks"))
         if row or index in samples[pe] or khz <= 0 or elapsed <= 0:
             raise ValueError("invalid or duplicate sample")
+        if clocks.setdefault(pe, khz) != khz:
+            raise ValueError(f"timer_khz changed for PE {pe}")
         if not signal and not 0 < issue <= elapsed:
             raise ValueError("invalid issue or through-quiet timing")
         samples[pe][index] = (issue * 1000 / khz, elapsed * 1000 / khz)
@@ -38,6 +41,8 @@ def check(output, bench, size, window):
     for pe, records in samples.items():
         if records.keys() != {1, 2, 3} or pe not in results:
             raise ValueError(f"incomplete PE {pe}")
+        if backend == "cuda" and clocks[pe] != 1000000:
+            raise ValueError(f"invalid CUDA timer_khz for PE {pe}")
         issue, elapsed = (sum(times) / len(records) for times in zip(*records.values()))
         row = results[pe]
         if signal:
@@ -65,16 +70,21 @@ def run(op, size, window, reject=False):
     bench = "shmemg_" + op
     args = [sys.argv[1], "--bench", bench, "--bytes", str(size), "--window", str(window),
             "--warmup", "1", "--ntimes", "3"]
-    job = subprocess.run(sys.argv[2:] + args, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True)
+    # Invalid options must fail before device selection or SHMEM initialization.
+    command = args if reject else sys.argv[2:] + args
     try:
+        job = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, timeout=5 if reject else None)
         if reject:
-            if (job.returncode != 1 or "Usage:" not in job.stdout
+            usage = f"Usage: {args[0]} --bench NAME [--bytes N] [--window N]"
+            if (job.returncode != 1 or not job.stdout.startswith(usage)
                     or "GPU_SAMPLE" in job.stdout or "GPU_RESULT" in job.stdout):
                 raise ValueError("expected argument rejection without records")
         else:
             job.check_returncode()
             check(job.stdout, bench, size, window)
+    except subprocess.TimeoutExpired as error:
+        sys.exit(str(error))
     except (KeyError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f"{' '.join(args)} (exit {job.returncode}): {error}\n{job.stdout}")
 
