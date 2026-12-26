@@ -199,6 +199,8 @@ bash scripts/test_measurement_controls.sh build/bin/shmembench \
     oshrun --timeout 30 -np 2
 bash scripts/test_measurement_controls.sh --one-pe build/bin/shmembench \
     oshrun --timeout 30 -np 1
+bash scripts/test_measurement_controls.sh --three-pe build/bin/shmembench \
+    oshrun --timeout 30 -np 3
 ```
 
 ## Checked host workloads
@@ -237,6 +239,10 @@ where every slot was ready on its first poll.
 Run `bash scripts/test_workloads.sh 15 build/bin/shmembench oshrun --timeout 30 -np 2`
 with the matching build version. Prefix the version with `--no-signal-wait`
 for the disabled build.
+
+With a 1.5 compiler wrapper and a linker supporting `--wrap` and `--gc-sections`,
+run `bash scripts/test_completion_timing.sh oshcc oshrun --timeout 30 -np 2`
+to check explicit-context completion and timing with a controlled clock.
 
 ## Sample Output
 ```text
