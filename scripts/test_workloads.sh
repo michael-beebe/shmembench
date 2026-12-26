@@ -20,7 +20,7 @@ word_bytes=$(( $(getconf LONG_BIT) / 8 ))
 run() {
   echo "CHECK $*"
   local args=(--ntimes 2 --warmup 1 --window 3 --min 32 --max 32 "$@")
-  local i routine mode window ntimes bytes compute_us=0
+  local i routine mode window ntimes bytes compute_us=0 target=peer mask=0 ready=1
   for ((i=0; i<${#args[@]}; i+=2)); do
     case ${args[i]} in
       --bench) routine=${args[i+1]} ;;
@@ -28,6 +28,9 @@ run() {
       --window) window=${args[i+1]} ;;
       --ntimes) ntimes=${args[i+1]} ;;
       --compute-us) compute_us=${args[i+1]} ;;
+      --target) target=${args[i+1]} ;;
+      --mask) mask=${args[i+1]} ;;
+      --ready) ready=${args[i+1]} ;;
       --min) bytes=${args[i+1]} ;;
     esac
   done
@@ -39,12 +42,11 @@ run() {
     echo "$output" >&2
     exit 1
   fi
-  local observation=0
   case $routine in
-    shmem_test*|shmem_wait_until*|shmem_signal_*) observation=1 ;;
+    shmem_test*|shmem_wait_until*|shmem_signal_*) target=local ;;
   esac
   awk -v bench="$routine" -v mode="$mode" -v window="$window" \
-      -v ntimes="$ntimes" -v bytes="$bytes" -v observation="$observation" \
+      -v ntimes="$ntimes" -v bytes="$bytes" -v target="$target" -v mask="$mask" -v ready="$ready" \
       -v compute_us="$compute_us" '
     function check_numbers(names, fields, i) {
       split(names, fields)
@@ -72,13 +74,14 @@ run() {
     }
     /^RESULT / {
       if (f["mode"] != mode || (bench == "shmem_putmem_signal_nbi_overlap" && f["pe"] == 1)) exit 1
-      check_numbers("us ops_per_s MiB_per_s")
+      check_numbers("us ops_per_s MiB_per_s mask ready")
+      if (f["target"] != target || f["mask"] != mask || f["ready"] != ready) exit 1
       if (f["us"]+0 <= 0 || f["ops_per_s"]+0 <= 0) exit 1
       # Each %.9g field can round by 5e-9 relative to the exact value.
       rate = f["us"] * f["ops_per_s"] / 1e6
       volume = f["MiB_per_s"] * 1048576 / (bytes * f["ops_per_s"])
       if (rate < 1-1.01e-8 || rate > 1+1.01e-8) exit 1
-      if (observation ? f["MiB_per_s"]+0 != 0 : (volume < 1-1.01e-8 || volume > 1+1.01e-8)) exit 1
+      if (target == "local" ? f["MiB_per_s"]+0 != 0 : (volume < 1-1.01e-8 || volume > 1+1.01e-8)) exit 1
     }
     END { if (!seen[0] || !seen[1]) exit 1 }
   ' <<<"$output"
@@ -159,7 +162,9 @@ done
 for bench in shmem_p shmem_g shmem_test shmem_wait_until shmem_iput shmem_iget; do
   run --bench "$bench" --benchtype quiet --stride 3
 done
-run --bench shmem_test --benchtype issue --ready 0
+run --bench shmem_test --benchtype issue --ready 0 --target self
+reject 'local observations only accept' --bench shmem_test --target peer
+reject 'local observations only accept' --bench shmem_wait_until --target random
 run --bench shmem_iput --benchtype window --stride 252
 
 if [ "$version" -ge 15 ]; then
@@ -181,7 +186,8 @@ if [ "$version" -ge 15 ]; then
   run --bench shmem_test_any --benchtype issue --mask 100
   reject 'typed workloads require' --bench shmem_test_all --benchtype issue --min 1 --max 1
   run --bench shmem_test_all --benchtype issue --ready 0 --mask 100
-  run --bench shmem_test_some --benchtype issue --mask 100
+  # Three fully masked calls can finish within one 100 ns clock tick.
+  run --bench shmem_test_some --benchtype issue --mask 100 --window 32
 else
   reject 'unsupported by selected' --bench shmem_atomic_fetch_nbi --benchtype window
   reject 'Benchmark or benchtype not found' --bench shmem_alltoallmem

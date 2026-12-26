@@ -115,6 +115,7 @@ bool parse_opts(int argc, char *argv[], options *opts) {
         return false;
       }
       opts->target = optarg;
+      opts->target_explicit = true;
       continue;
     }
     int min = c == 'n' || c == 'w' || c == 'b' ? 1 : 0;

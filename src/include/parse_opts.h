@@ -35,6 +35,7 @@ typedef struct {
   int block_size;
   int mask;
   bool ready;
+  bool target_explicit;
   char *target;
 
   /* Option to print help */

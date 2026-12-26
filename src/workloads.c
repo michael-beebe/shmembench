@@ -241,6 +241,8 @@ bool run_workload(options *opts) {
     fail("peer/random workloads require at least two PEs");
   if (contended && op != ADD)
     fail("contended target supports only shmem_atomic_add");
+  if (observation && opts->target_explicit && strcmp(opts->target, "self"))
+    fail("local observations only accept --target self");
   if (overlap && (npes != 2 || strcmp(opts->target, "peer")))
     fail("signal overlap requires exactly two PEs and --target peer");
   if (opts->compute_us && !overlap)
