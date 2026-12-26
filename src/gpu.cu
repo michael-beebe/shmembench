@@ -154,12 +154,12 @@ static bool parse(int argc, char **argv, Options &o, int &device) {
     if (errno || end == value || *end || n < 0 || n > INT_MAX) return false;
     if (!strcmp(key, "--device")) device = n;
     else if (!strcmp(key, "--warmup") || !strcmp(key, "--warmups")) o.warmup = n;
-    else if (!strcmp(key, "--ntimes")) o.ntimes = n;
+    else if (!strcmp(key, "--ntimes") && n > 0) o.ntimes = n;
     else if (!strcmp(key, "--bytes")) o.bytes = n;
     else if (!strcmp(key, "--window")) o.window = n;
     else return false;
   }
-  return o.op >= 0 && o.ntimes && o.window && o.bytes &&
+  return o.op >= 0 && o.window && o.bytes &&
          (o.op != Signal || o.window == 1) &&
          (o.op == Put || o.op == Get || o.op == Signal || o.bytes == 8);
 }
